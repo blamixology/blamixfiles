@@ -106,3 +106,4 @@ folder watches; SSH key setup (also `keygen` / `copy-id`); diagnostics and crash
 `find`, `du`, `keygen`, `copy-id`, `schedule`, `login`, `diagnostics`.
 "Open in BlamixShell" for SSH sites (site list and server list right-click; needs BlamixShell 1.17 or newer).
 Editor: Markdown files can be shown as text, side by side with the formatted page, or only the page (like BlamixShell).
+New file… in the file lists (right-click or the toolbar): creates an empty file and opens it in the editor.

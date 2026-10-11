@@ -686,3 +686,47 @@ def test_markdown_files_show_text_side_by_side_or_preview(app, tmp_path):
             win.engine.cancel()
             tab.close()
             win.engine.shutdown()
+
+
+@pytest.mark.parametrize("proto", ["ftp", "sftp"])
+def test_new_file_creates_and_opens_it(app, tmp_path, monkeypatch, proto):
+    from PySide6.QtWidgets import QInputDialog
+
+    from blamixfiles.ui.main_window import MainWindow
+    root = tmp_path / "srv"
+    root.mkdir()
+    (root / "exists.txt").write_text("keep me")
+    Server = FTPTestServer if proto == "ftp" else SFTPTestServer
+    with Server(root) as srv:
+        store = Store(Vault.create(tmp_path / "v.bfv", "pw", n_log2=10), {})
+        site = Site(name=proto, protocol=proto, host="127.0.0.1", port=srv.port, username=USER, password=PASSWORD,
+                    local_dir=str(tmp_path))
+        store.upsert(site)
+        if proto == "sftp":
+            from test_backends import connect
+            connect(site).close()
+        win = MainWindow(store, Settings())
+        win.show()
+        win.open_site(store.sites[site.id])
+        tab = win.site_tabs()[0]
+        try:
+            assert wait(app, lambda: tab.remote.entries)
+            monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: ("notes.md", True)))
+            tab.remote.new_file()
+            assert wait(app, lambda: (root / "notes.md").exists())
+            assert (root / "notes.md").read_bytes() == b""
+            assert wait(app, lambda: getattr(win.tabs.currentWidget(), "name", "") == "notes.md"
+                        and win.tabs.currentWidget().loaded)                     # opened in the editor
+            monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: ("exists.txt", True)))
+            tab.remote.new_file()
+            app.processEvents()
+            time.sleep(0.5)
+            app.processEvents()
+            assert (root / "exists.txt").read_text() == "keep me"                    # never overwritten
+            monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: ("a/b.txt", True)))
+            tab.remote.new_file()
+            assert not (root / "a").exists()
+        finally:
+            win.engine.cancel()
+            tab.close()
+            win.engine.shutdown()

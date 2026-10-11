@@ -189,6 +189,7 @@ class FilePane(QWidget):
         tb("up", "Parent folder (Backspace)", self.go_up)
         tb("home", "Home folder", self.go_home)
         tb("refresh", "Refresh (F5)", self.refresh)
+        tb("file", "New file", self.new_file)
         tb("folder-plus", "New folder", self.new_folder)
         self.bookmarks = None              # set by the window (ui.palette.Bookmarks)
         self.bm_btn = QToolButton()
@@ -397,6 +398,29 @@ class FilePane(QWidget):
             return
         path = self.session.backend.join(self.path, name)
         self.session.run(lambda b: b.mkdir(path), lambda _: self.open_dir(self.path, name), self._error)
+
+    def new_file(self) -> None:
+        """An empty file in this folder, opened in the editor right away."""
+        name, ok = QInputDialog.getText(self, "New file", "File name:")
+        name = name.strip()
+        if not (ok and name) or self.session.backend is None:
+            return
+        if "/" in name or "\\" in name:
+            self.message.emit("Give just a name (create folders with New folder).", True)
+            return
+        path = self.session.backend.join(self.path, name)
+
+        def create(b):
+            if b.stat(path) is not None:
+                raise FileExistsError(17, f"{name} already exists")
+            b.write_bytes(path, b"", atomic=False)
+            return b.stat(path)
+
+        def done(entry) -> None:
+            self.open_dir(self.path, name)
+            if entry is not None:
+                self.edit.emit(entry, self)
+        self.session.run(create, done, self._error)
 
     def rename_selected(self) -> None:
         sel = self.selected()
@@ -626,6 +650,7 @@ class FilePane(QWidget):
             m.addAction(icon("trash", C["danger"]), "Delete", self.delete_selected)
             m.addSeparator()
         m.addAction(icon("search"), "Search here… (Ctrl+Shift+F)", self.search)
+        m.addAction(icon("file"), "New file…", self.new_file)
         m.addAction(icon("folder-plus"), "New folder", self.new_folder)
         m.addAction(icon("refresh"), "Refresh", self.refresh)
         site = self.session.site

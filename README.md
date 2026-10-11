@@ -87,7 +87,7 @@ else changed the file meanwhile. On 2FA SSH servers you enter the code once; tra
 
 - **Dual-pane browser:** this computer on the left, the server on the right, each with a folder tree;
   drag & drop between panes, from Explorer/Finder, and out to Explorer/Finder/the desktop; filter, sort,
-  rename, delete, new folder, permissions (chmod), copy path; tabs reopen where you left off
+  rename, delete, new file, new folder, permissions (chmod), copy path; tabs reopen where you left off
 - **Search a server (Ctrl+Shift+F):** by name (wildcards), size and age, in a folder and everything below it;
   open the result's folder or download the hits. Right-click a folder → **Calculate size**
 - **Bulk rename:** select several files → *Rename several…*: find/replace (or regex), change case, number
