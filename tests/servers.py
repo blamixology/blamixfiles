@@ -11,7 +11,7 @@ from pathlib import Path
 
 import paramiko
 from paramiko import SFTPAttributes, SFTPHandle, SFTPServer, SFTPServerInterface
-from paramiko.sftp import SFTP_OK, SFTP_OP_UNSUPPORTED
+from paramiko.sftp import SFTP_OK
 
 USER, PASSWORD = "tester", "pw"
 _HOST_KEY: paramiko.PKey | None = None
@@ -61,6 +61,14 @@ class _StubSFTP(SFTPServerInterface):
     and refuse anything that would still land outside ROOT."""
 
     ROOT = "/tmp"
+    # simulated symbolic links (real path -> target): creating real ones needs a privilege on Windows
+    LINKS: dict[str, str] = {}
+
+    def _attrs(self, st, real):
+        a = SFTPAttributes.from_stat(st)
+        if real in self.LINKS:
+            a.st_mode = 0o120777
+        return a
 
     def _real(self, path: str) -> str:
         rel = self.canonicalize(path).lstrip("/")
@@ -78,7 +86,8 @@ class _StubSFTP(SFTPServerInterface):
         try:
             out = []
             for name in os.listdir(real):
-                attr = SFTPAttributes.from_stat(os.lstat(os.path.join(real, name)))
+                full = os.path.join(real, name)
+                attr = self._attrs(os.lstat(full), full)
                 attr.filename = name
                 out.append(attr)
             return out
@@ -87,13 +96,16 @@ class _StubSFTP(SFTPServerInterface):
 
     def stat(self, path):
         try:
-            return SFTPAttributes.from_stat(os.stat(self._real(path)))
+            real = self._real(path)
+            if real in self.LINKS:          # follow a simulated link
+                real = self._real(posixpath.join(posixpath.dirname(path), self.LINKS[real]))
+            return SFTPAttributes.from_stat(os.stat(real))
         except OSError as e:
             return SFTPServer.convert_errno(e.errno)
 
     def lstat(self, path):
         try:
-            return SFTPAttributes.from_stat(os.lstat(self._real(path)))
+            return self._attrs(os.lstat(self._real(path)), self._real(path))
         except OSError as e:
             return SFTPServer.convert_errno(e.errno)
 
@@ -119,6 +131,7 @@ class _StubSFTP(SFTPServerInterface):
     def remove(self, path):
         try:
             os.remove(self._real(path))
+            self.LINKS.pop(self._real(path), None)
         except OSError as e:
             return SFTPServer.convert_errno(e.errno)
         return SFTP_OK
@@ -166,13 +179,20 @@ class _StubSFTP(SFTPServerInterface):
         return SFTP_OK
 
     def readlink(self, path):
+        if self._real(path) in self.LINKS:
+            return self.LINKS[self._real(path)]
         try:
             return os.readlink(self._real(path))
         except OSError as e:
             return SFTPServer.convert_errno(e.errno)
 
     def symlink(self, target_path, path):
-        return SFTP_OP_UNSUPPORTED
+        real = self._real(path)
+        if os.path.exists(real):
+            return SFTPServer.convert_errno(17)
+        open(real, "wb").close()
+        self.LINKS[real] = target_path
+        return SFTP_OK
 
 
 class _SSHIface(paramiko.ServerInterface):
@@ -213,6 +233,7 @@ class SFTPTestServer:
         self._sock = socket.create_server(("127.0.0.1", port))
         self.port = self._sock.getsockname()[1]
         self._transports: list[paramiko.Transport] = []
+        self.links: dict[str, str] = {}
         self.ifaces: list[_SSHIface] = []
 
     @property
@@ -233,6 +254,7 @@ class SFTPTestServer:
 
         class Stub(_StubSFTP):
             ROOT = root
+            LINKS = self.links
 
         while True:
             try:

@@ -378,7 +378,7 @@ def cmd_ls(a) -> int:
 
 def _run(jobs_fn, policy: str, quiet: bool, limit_kb: int = 0, verify: bool = False,
          as_json: bool = False, extra: dict | None = None, on_done=None, finish=None,
-         wait_online: float = 0) -> int:
+         wait_online: float = 0, links: str = "follow") -> int:
     """Run queued transfers. With as_json the only output is one JSON document on stdout."""
     quiet = quiet or as_json
 
@@ -403,7 +403,8 @@ def _run(jobs_fn, policy: str, quiet: bool, limit_kb: int = 0, verify: bool = Fa
     eng = E.TransferEngine(lambda s: connect(s), workers=4, on_change=on_change,
                            policy=policy if policy != "ask" else "overwrite",
                            limit_up=limit_kb * 1024, limit_down=limit_kb * 1024, verify=verify,
-                           log_path=transfer_log_path(), wait_online=wait_online)
+                           log_path=transfer_log_path(), wait_online=wait_online,
+                           links=links)
     try:
         jobs_fn(eng)
         eng.wait()
@@ -458,7 +459,7 @@ def cmd_get(a) -> int:
         raise UsageError(f"Not found on the server: {path}")
     os.makedirs(a.dest, exist_ok=True)
     return _run(lambda eng: eng.download(site, entry, a.dest), a.policy, a.quiet, a.limit, a.verify, a.json,
-                wait_online=a.wait_online)
+                wait_online=a.wait_online, links=a.links or "follow")
 
 
 def cmd_put(a) -> int:
@@ -473,7 +474,8 @@ def cmd_put(a) -> int:
     def queue(eng):
         for src in a.sources:
             eng.upload(site, os.path.abspath(src), path)
-    return _run(queue, a.policy, a.quiet, a.limit, a.verify, a.json, wait_online=a.wait_online)
+    return _run(queue, a.policy, a.quiet, a.limit, a.verify, a.json, wait_online=a.wait_online,
+                links=a.links or "follow")
 
 
 WATCH_STOP = threading.Event()      # (tests set it instead of pressing Ctrl+C)
@@ -604,6 +606,8 @@ def cmd_sync(a) -> int:
         opt.compare = "checksum"
     if a.exclude:
         opt.excludes = opt.excludes + a.exclude
+    if a.links:
+        opt.links = a.links
     if opt.direction == "both":
         opt.mirror = False
     if not os.path.isdir(local_root):
@@ -614,6 +618,8 @@ def cmd_sync(a) -> int:
         remote_root = remote_root or b.home()
         loc = S.scan(LocalBackend(), os.path.abspath(local_root), opt.excludes)
         rem = S.scan(b, remote_root, opt.excludes)
+        if opt.links == "recreate" and not b.caps.symlinks:
+            opt.links = "follow"              # this server has no links
         plan = S.compare(loc, rem, os.path.abspath(local_root), remote_root, opt)
         if plan.to_check:
             S.resolve_checksums(plan, LocalBackend(), b)
@@ -675,6 +681,11 @@ def _wait_argument(p) -> None:
                    help="how long to wait if the connection is lost (default 1h; 0 = fail at once)")
 
 
+def _links_argument(p) -> None:
+    p.add_argument("--links", choices=["follow", "skip", "recreate"],
+                   help="symbolic links: copy what they point to (default), leave them out, or recreate them")
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(prog="blamixfiles", description="BlamixFiles command line")
     ap.add_argument("--version", action="version", version=f"BlamixFiles {__version__}")
@@ -703,6 +714,7 @@ def main(argv: list[str] | None = None) -> None:
                        help="speed limit in KB/s (default: unlimited)")
         p.add_argument("--verify", action="store_true", help="compare checksums after each file")
         _wait_argument(p)
+        _links_argument(p)
         p.add_argument("-q", "--quiet", action="store_true")
         p.add_argument("--json", action="store_true", help="print the result as one JSON document")
         p.set_defaults(fn=fn)
@@ -776,6 +788,7 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--checksum", action="store_true",
                    help="compare same-size files by content (slower; needs server-side hashing)")
     _wait_argument(p)
+    _links_argument(p)
     p.add_argument("-q", "--quiet", action="store_true")
     p.set_defaults(fn=cmd_sync)
     p = sub.add_parser("watch", help="upload every file that changes in a local folder")

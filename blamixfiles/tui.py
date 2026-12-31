@@ -643,6 +643,7 @@ class BrowserScreen(Screen):
         self.remote.load(self.start or None)
         self.engine = E.TransferEngine(self._transfer_connection, workers=4, on_change=self._job_changed,
                                        wait_online=int(self.app.settings["wait_online_minutes"]) * 60,
+                                       links=self.app.settings["symlinks"],
                                        log_path=transfer_log_path(), policy=self.policy, ask=self._ask_overwrite)
         self.local.table.focus()
         self.set_interval(0.3, self._tick)

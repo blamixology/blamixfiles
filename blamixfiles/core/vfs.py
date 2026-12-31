@@ -153,6 +153,13 @@ class Backend:
     def set_mtime(self, path: str, mtime: float) -> None:
         pass
 
+    def readlink(self, path: str) -> str:
+        raise BackendError("Symbolic links aren't supported here")
+
+    def symlink(self, target: str, path: str) -> None:
+        """Create a link at `path` pointing to `target` (only where caps.symlinks)."""
+        raise BackendError("Symbolic links aren't supported here")
+
     def checksum(self, path: str, algos: tuple[str, ...] = ("sha256", "md5")) -> tuple[str, str] | None:
         """(algo, hex digest) computed on the server, or None if it can't."""
         return None

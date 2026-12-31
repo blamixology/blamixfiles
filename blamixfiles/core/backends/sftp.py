@@ -132,6 +132,12 @@ class SFTPBackend(Backend):
             self.sftp.remove(dst)
         self.sftp.rename(src, dst)
 
+    def readlink(self, path: str) -> str:
+        return self.sftp.readlink(path) or ""
+
+    def symlink(self, target: str, path: str) -> None:
+        self.sftp.symlink(target, path)
+
     def chmod(self, path: str, mode: int) -> None:
         self.sftp.chmod(path, mode)
 

@@ -19,6 +19,7 @@ from typing import Callable
 
 from .engine import DONE, Job, TransferEngine
 from .errors import friendly
+from .links import FOLLOW, RECREATE, SKIP, loops, portable
 from .partial import is_part
 from .vfs import Backend, Cancelled, Entry
 
@@ -42,6 +43,7 @@ class SyncOptions:
     compare: str = "mtime"           # mtime: size + modified time | size: size only | checksum: content
     tolerance: float = 2.0           # seconds of timestamp difference still counted as "same"
     excludes: list[str] = field(default_factory=lambda: list(DEFAULT_EXCLUDES))
+    links: str = FOLLOW              # symbolic links: follow | skip | recreate
 
     @classmethod
     def from_dict(cls, d: dict) -> "SyncOptions":
@@ -129,7 +131,7 @@ def scan(b: Backend, root: str, excludes: list[str], progress: ProgressFn | None
             if excluded(rel, e.name, excludes):
                 continue
             out[rel] = e
-            if e.is_dir and not e.is_link:
+            if e.is_dir and not e.is_link and not (b.is_local and loops(e.path)):
                 stack.append((rel, e.path))
     return out
 
@@ -150,6 +152,25 @@ def compare(local: dict[str, Entry], remote: dict[str, Entry], local_root: str, 
     tol = opt.tolerance
     for rel in sorted(set(local) | set(remote), key=lambda r: (r.count("/"), r.lower())):
         lo, re_ = local.get(rel), remote.get(rel)
+        linked = bool((lo and lo.is_link) or (re_ and re_.is_link))
+        if linked and opt.links == SKIP:
+            continue                          # left alone on both sides: not copied, not deleted
+        if linked and opt.links == RECREATE:
+            if lo and re_:
+                if lo.is_link and re_.is_link and portable(lo.link_target) == portable(re_.link_target):
+                    plan.unchanged += 1
+                elif opt.direction == "both" or (lo.is_dir != re_.is_dir) or (lo.is_dir and not (
+                        lo.is_link if opt.direction == UPLOAD else re_.is_link)):
+                    acts.append(Action(CONFLICT, rel, lo.is_dir, lo, re_, "a link on one side, or links that differ"))
+                else:
+                    kind = UPLOAD if opt.direction == UPLOAD else DOWNLOAD
+                    acts.append(Action(kind, rel, False, lo, re_, "the link differs"))
+                continue
+            one = lo or re_
+            if one.is_link and (up if lo else down):
+                acts.append(Action(UPLOAD if lo else DOWNLOAD, rel, False, lo, re_,
+                                   f"link → {one.link_target}"))
+                continue
         if lo and re_:
             if lo.is_dir != re_.is_dir:
                 acts.append(Action(CONFLICT, rel, lo.is_dir, lo, re_,
@@ -268,11 +289,13 @@ def apply(plan: Plan, site, engine: TransferEngine, remote: Backend, local: Back
         if a.kind == UPLOAD:
             jobs.append(Job(UPLOAD, site, local_path(plan.local_root, a.rel),
                             remote_path(plan.remote_root, a.rel), size=a.local.size,
-                            mtime=a.local.mtime, policy="overwrite", make_parents=True))
+                            mtime=a.local.mtime, policy="overwrite", make_parents=True,
+                            links=plan.options.links, link=a.local.is_link))
         elif a.kind == DOWNLOAD:
             jobs.append(Job(DOWNLOAD, site, remote_path(plan.remote_root, a.rel),
                             local_path(plan.local_root, a.rel), size=a.remote.size,
-                            mtime=a.remote.mtime, policy="overwrite", make_parents=True))
+                            mtime=a.remote.mtime, policy="overwrite", make_parents=True,
+                            links=plan.options.links, link=a.remote.is_link, root=plan.local_root))
     if jobs:
         engine.add(jobs)
     return jobs

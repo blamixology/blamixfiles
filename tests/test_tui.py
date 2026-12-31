@@ -176,7 +176,8 @@ def test_tui_view_and_edit_file(tmp_path, monkeypatch):
                 await until(lambda: isinstance(app.screen, T.BrowserScreen))
 
                 await pilot.press("e")                                    # edit in "the editor"
-                await until(lambda: "added by the editor" in (srv_root / "note.txt").read_text())
+                note = srv_root / "note.txt"             # (FTP replaces it: gone for a moment)
+                await until(lambda: note.exists() and "added by the editor" in note.read_text())
                 assert (srv_root / "note.txt").read_text().startswith("line one")
 
                 scr.remote.table.move_cursor(row=names.index("blob.bin"))

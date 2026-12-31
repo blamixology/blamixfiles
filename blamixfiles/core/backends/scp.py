@@ -152,6 +152,12 @@ class SCPBackend(Backend):
     def makedirs(self, path: str) -> None:
         self.run(f"mkdir -p -- {_q(path)}")
 
+    def readlink(self, path: str) -> str:
+        return self.run(f"readlink -- {_q(path)}")[1].rstrip("\r\n")
+
+    def symlink(self, target: str, path: str) -> None:
+        self.run(f"ln -s -- {_q(target)} {_q(path)}")
+
     def remove(self, path: str) -> None:
         self.run(f"rm -f -- {_q(path)}")
 

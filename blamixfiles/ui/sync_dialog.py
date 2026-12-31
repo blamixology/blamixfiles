@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog, QHBo
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout)
 
 from ..core import sync as S
+from ..core.links import MODES
 from ..core.backends.local import LocalBackend
 from .bridge import on_ui
 from .fmt import human_size, human_time
@@ -87,6 +88,13 @@ class SyncDialog(QDialog):
         self.excludes.setToolTip("Names or paths to leave out, comma separated. Wildcards work: *.log, cache/*")
         ex.addWidget(self.excludes, 1)
         self.tolerance = opt.tolerance
+        ex.addWidget(QLabel("Links"))
+        self.links = QComboBox()
+        for mode, label in MODES.items():
+            self.links.addItem(label, mode)
+        self.links.setCurrentIndex(max(0, self.links.findData(opt.links)))
+        self.links.setToolTip("What to do with symbolic links")
+        ex.addWidget(self.links)
         self.compare_btn = QPushButton(icon("refresh", C["on_accent"]), " Compare", objectName="Primary")
         self.compare_btn.clicked.connect(self.run_compare)
         ex.addWidget(self.compare_btn)
@@ -98,6 +106,7 @@ class SyncDialog(QDialog):
             w.textEdited.connect(lambda *_: self._invalidate())
         self.mirror.toggled.connect(lambda *_: self._invalidate())
         self.compare_by.currentIndexChanged.connect(lambda *_: self._invalidate())
+        self.links.currentIndexChanged.connect(lambda *_: self._invalidate())
 
         self.tree = QTreeWidget()
         self.tree.setObjectName("Files")
@@ -148,7 +157,8 @@ class SyncDialog(QDialog):
         direction = self.dir_group.checkedButton().property("key")
         return S.SyncOptions(direction=direction, mirror=self.mirror.isChecked() and direction != "both",
                              compare=self.compare_by.currentData(), tolerance=self.tolerance,
-                             excludes=[x.strip() for x in self.excludes.text().split(",") if x.strip()])
+                             excludes=[x.strip() for x in self.excludes.text().split(",") if x.strip()],
+                             links=self.links.currentData())
 
     def _direction_changed(self) -> None:
         both = self.dir_group.checkedButton().property("key") == "both"
@@ -202,6 +212,8 @@ class SyncDialog(QDialog):
             t.join()
             if "e" in local_result:
                 raise local_result["e"]
+            if opt.links == "recreate" and not b.caps.symlinks:
+                opt.links = "follow"              # this server has no links
             plan = S.compare(local_result["v"], remote, local_root, remote_root, opt)
             if plan.to_check:
                 S.resolve_checksums(plan, LocalBackend(), b, progress("both sides"), stop)

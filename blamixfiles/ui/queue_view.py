@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QHeaderView, QLabel, QMen
                                QVBoxLayout, QWidget)
 
 from ..core import engine as E
+from ..core.links import MODES
 from .fmt import human_size, human_speed
 from .theme import C, icon
 
@@ -161,6 +162,14 @@ class QueueView(QWidget):
         self.verify_action.setChecked(self.engine.verify)
         self.verify_action.setToolTip("Compare SHA-256/MD5 on both sides (needs a shell, HASH command or S3 ETag)")
         self.verify_action.toggled.connect(self.set_verify)
+        links = m.addMenu("Symbolic links")
+        kinds = QActionGroup(links)
+        for mode, label in MODES.items():
+            a = links.addAction(label)
+            a.setCheckable(True)
+            a.setChecked(self.engine.links == mode)
+            kinds.addAction(a)
+            a.triggered.connect(lambda _=False, v=mode: self.set_links(v))
         wait = m.addAction(icon("retry"), "Wait for a lost connection")
         wait.setCheckable(True)
         wait.setChecked(self.engine.wait_online > 0)
@@ -172,6 +181,12 @@ class QueueView(QWidget):
         self.engine.verify = on
         if self.settings is not None:
             self.settings["verify_checksums"] = on
+            self.settings.save()
+
+    def set_links(self, mode: str) -> None:
+        self.engine.links = mode
+        if self.settings is not None:
+            self.settings["symlinks"] = mode
             self.settings.save()
 
     def set_wait_online(self, on: bool) -> None:

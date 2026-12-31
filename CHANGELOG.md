@@ -112,3 +112,4 @@ Transfers are written to a `.blamixfiles-part` file and renamed when complete; r
 Mirror sync deletes only after all transfers succeeded (nothing is deleted if one failed or was cancelled); a case-only rename no longer risks deleting the new file.
 When the connection is lost the queue waits for the server (1 hour by default, `--wait-online` on the command line) instead of failing after three tries.
 Large queues are much faster (20,000 small files over SFTP: 3.4x in the benchmark). Fixed: uploading over a symlink on SFTP replaced the link instead of writing through it.
+Symbolic links can be followed, skipped or recreated (transfers, sync profiles, `--links`); a folder link that loops no longer uploads forever.

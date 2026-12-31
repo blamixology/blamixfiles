@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 from typing import BinaryIO
 
-from ..vfs import Backend, Capabilities, Entry, ProgressFn
+from ..vfs import BackendError, Backend, Capabilities, Entry, ProgressFn
 
 CHUNK = 256 * 1024
 IS_WIN = sys.platform == "win32"
@@ -100,6 +100,21 @@ class LocalBackend(Backend):
 
     def remove_tree(self, path: str, progress=None) -> None:   # (one call: progress comes per item from the caller)
         shutil.rmtree(path)
+
+    def readlink(self, path: str) -> str:
+        return os.readlink(path)
+
+    def symlink(self, target: str, path: str) -> None:
+        if IS_WIN:
+            target = target.replace("/", "\\")
+        is_dir = os.path.isdir(os.path.join(os.path.dirname(path), target))
+        try:
+            os.symlink(target, path, target_is_directory=is_dir)
+        except OSError as e:
+            if getattr(e, "winerror", None) == 1314:
+                raise BackendError("Windows doesn't allow this account to create links "
+                                   "(turn on Developer Mode, or choose another link setting)") from None
+            raise
 
     def rename(self, src: str, dst: str) -> None:
         os.replace(src, dst)

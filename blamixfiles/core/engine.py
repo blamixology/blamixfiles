@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from .errors import friendly, is_connection_error, is_unreachable
+from .links import FOLLOW, RECREATE, SKIP, loops, portable, stays_inside
 from .partial import is_part, part_name
 from .ratelimit import TokenBucket
 from .vfs import Backend, BackendError, Cancelled, Entry
@@ -90,6 +91,9 @@ class Job:
     partial: bool = False         # an earlier attempt may have left a part file to continue
     waiting: bool = False         # queued until the server can be reached again
     order: tuple = ()             # place in the queue (the engine sets it)
+    links: str = ""               # per-job override for symbolic links ("" = engine setting)
+    link: bool | None = None      # is the source a link (None = not looked up)
+    root: str = ""                # downloads: the local folder a recreated link must stay inside
     seen: Entry | None = None     # the target as listed when its folder was queued…
     seen_at: float = 0.0          # …and when (0 = not known: ask the server)
 
@@ -178,7 +182,7 @@ class TransferEngine:
                  on_change: Callable[[Job], None] | None = None,
                  policy: str = "overwrite", ask: OverwriteAsk | None = None,
                  preserve_mtime: bool = True, store=None, limit_up: int = 0, limit_down: int = 0,
-                 verify: bool = False, log_path=None, wait_online: float = 0):
+                 verify: bool = False, log_path=None, wait_online: float = 0, links: str = FOLLOW):
         """store: optional QueueStore (unfinished jobs survive restarts).
         limit_up / limit_down: bytes per second for all transfers together (0 = no limit); a site can
         add its own limits (Site.limit_up_kb / limit_down_kb).
@@ -188,6 +192,7 @@ class TransferEngine:
         self.connector = connector
         self.store = store
         self.wait_online = wait_online
+        self.links = links
         self._outages: dict[str, _Outage] = {}
         # waiting jobs per site, first in line on top, so picking the next one doesn't walk the queue
         self._ready: dict[str, list[tuple[tuple, int, Job]]] = {}
@@ -217,7 +222,10 @@ class TransferEngine:
     # ------------------------------------------------------------ public API
     def upload(self, site, local_path: str, remote_dir: str, remote_join=None) -> Job:
         join = remote_join or (lambda a, b: (a.rstrip("/") + "/" + b) if a != "/" else "/" + b)
-        st = os.stat(local_path)
+        try:
+            st = os.stat(local_path)
+        except OSError:
+            st = os.lstat(local_path)       # a link to nothing can still be recreated
         is_dir = os.path.isdir(local_path)
         name = os.path.basename(local_path.rstrip("/\\"))
         job = Job("upload", site, local_path, join(remote_dir, name), is_dir=is_dir,
@@ -227,7 +235,7 @@ class TransferEngine:
 
     def download(self, site, entry: Entry, local_dir: str) -> Job:
         job = Job("download", site, entry.path, os.path.join(local_dir, safe_local_name(entry.name)),
-                  is_dir=entry.is_dir, size=entry.size, mtime=entry.mtime)
+                  is_dir=entry.is_dir, size=entry.size, mtime=entry.mtime, link=entry.is_link)
         self._add([job])
         return job
 
@@ -236,7 +244,7 @@ class TransferEngine:
         The data passes through this computer in a temporary file that is deleted right after."""
         join = dst_join or (lambda a, b: (a.rstrip("/") + "/" + b) if a != "/" else "/" + b)
         job = Job("relay", site, entry.path, join(dst_dir, entry.name), is_dir=entry.is_dir,
-                  size=entry.size, mtime=entry.mtime, dst_site=dst_site)
+                  size=entry.size, mtime=entry.mtime, dst_site=dst_site, link=entry.is_link)
         self._add([job])
         return job
 
@@ -506,6 +514,11 @@ class TransferEngine:
             b = None
             try:
                 b = self._conn(job.site, conns)
+                mode = job.links or self.links
+                if mode != FOLLOW and self._link(job, b, conns, mode):
+                    if job.status == RUNNING:
+                        job.status, job.error = DONE, ""
+                    return
                 if job.kind == "relay":
                     b2 = self._conn(job.dst_site, conns, "#dst")
                     if job.is_dir:
@@ -580,15 +593,72 @@ class TransferEngine:
                     other.finished = time.time()
                     self._emit(other, force=True)
 
+    # ---- symbolic links ("skip" and "recreate"; "follow" needs nothing special)
+    def _link(self, job: Job, b: Backend, conns: dict[str, Backend], mode: str) -> bool:
+        """True when the job's source is a link and has been dealt with here."""
+        if job.kind == "upload":
+            job.link = os.path.islink(job.src)
+        elif job.link is None:
+            entry = b.stat(job.src)
+            job.link = bool(entry and entry.is_link)
+        if not job.link:
+            return False
+        if mode == SKIP:
+            job.status, job.error = SKIPPED, "Symbolic link: skipped"
+            return True
+        if job.kind == "upload":
+            dst, target = b, portable(os.readlink(job.src))
+        else:
+            if job.kind == "relay":
+                dst = self._conn(job.dst_site, conns, "#dst")
+            else:
+                from .backends.local import LocalBackend
+                dst = LocalBackend()
+            if not (b.caps.symlinks and dst.caps.symlinks):
+                return False                       # one side has no links: copy what it points to
+            target = b.readlink(job.src)
+        if not dst.caps.symlinks:
+            return False
+        if job.kind == "download":
+            folder = os.path.dirname(os.path.abspath(job.dst))
+            below = os.path.relpath(folder, os.path.abspath(job.root or folder))
+            if not stays_inside(target, 0 if below == "." else len(below.split(os.sep))):
+                raise BackendError(f"Not creating a link that points outside the downloaded folder: {target}")
+        if job.make_parents:
+            parent = dst.parent(job.dst)
+            if parent not in ("", "/") and dst.stat(parent) is None:
+                dst.makedirs(parent)
+        there = dst.stat(job.dst)
+        if there is not None:
+            if there.is_link and portable(dst.readlink(job.dst)) == portable(target):
+                return True
+            if there.is_dir and not there.is_link:
+                raise BackendError("A folder is in the way of the link")
+            if self._decide(job, -1, job.mtime, there) is None:
+                job.status = SKIPPED
+                return True
+            dst.remove(job.dst)
+        dst.symlink(target, job.dst)
+        return True
+
     # ---- folders: create the target, then queue the children right after
     def _expand(self, job: Job, b: Backend) -> None:
         children: list[Job] = []
+        mode = job.links or self.links
         if job.kind == "upload":
+            recreate = mode == RECREATE and b.caps.symlinks
             b.makedirs(job.dst)
             there = self._listing(b, job.dst)
             with os.scandir(job.src) as it:
                 for d in sorted(it, key=lambda x: (not x.is_dir(), x.name.lower())):
                     if is_part(d.name):
+                        continue
+                    link = d.is_symlink()
+                    if link and mode == SKIP:
+                        continue
+                    if link and recreate:
+                        children.append(Job("upload", job.site, d.path, b.join(job.dst, d.name),
+                                            policy=job.policy, links=job.links, link=True))
                         continue
                     try:
                         st = d.stat()
@@ -596,14 +666,19 @@ class TransferEngine:
                         continue
                     child = Job("upload", job.site, d.path, b.join(job.dst, d.name),
                                 is_dir=d.is_dir(), size=0 if d.is_dir() else st.st_size,
-                                mtime=st.st_mtime, policy=job.policy)
+                                mtime=st.st_mtime, policy=job.policy, links=job.links)
+                    if child.is_dir and loops(d.path):
+                        child.status, child.error = SKIPPED, "Link loops back to a folder above it: skipped"
                     if there is not None and not child.is_dir:
                         self._remember(child, d.name, there)
                     children.append(child)
         else:
             os.makedirs(job.dst, exist_ok=True)
+            recreate = mode == RECREATE and b.caps.symlinks
             for e in sorted(b.list(job.src), key=lambda x: (not x.is_dir, x.name.lower())):
-                if (e.is_link and e.is_dir) or is_part(e.name):
+                if is_part(e.name) or (e.is_link and mode == SKIP):
+                    continue
+                if e.is_link and e.is_dir and not recreate:
                     continue   # don't follow remote folder links (loops)
                 try:
                     local = os.path.join(job.dst, safe_local_name(e.name))
@@ -612,7 +687,9 @@ class TransferEngine:
                     children.append(skipped)
                     continue
                 children.append(Job("download", job.site, e.path, local,
-                                    is_dir=e.is_dir, size=e.size, mtime=e.mtime, policy=job.policy))
+                                    is_dir=e.is_dir and not (e.is_link and recreate), size=e.size,
+                                    mtime=e.mtime, policy=job.policy, links=job.links, link=e.is_link,
+                                    root=job.root or job.dst))
         job.status = DONE
         if children:
             self._add(children, after=job)
@@ -641,11 +718,15 @@ class TransferEngine:
     def _expand_relay(self, job: Job, src: Backend, dst: Backend) -> None:
         dst.makedirs(job.dst)
         children = []
+        mode = job.links or self.links
+        recreate = mode == RECREATE and src.caps.symlinks and dst.caps.symlinks
         for e in sorted(src.list(job.src), key=lambda x: (not x.is_dir, x.name.lower())):
-            if (e.is_link and e.is_dir) or is_part(e.name):
+            if is_part(e.name) or (e.is_link and mode == SKIP) or (e.is_link and e.is_dir and not recreate):
                 continue
-            children.append(Job("relay", job.site, e.path, dst.join(job.dst, e.name), is_dir=e.is_dir,
-                                size=e.size, mtime=e.mtime, policy=job.policy, dst_site=job.dst_site))
+            children.append(Job("relay", job.site, e.path, dst.join(job.dst, e.name),
+                                is_dir=e.is_dir and not (e.is_link and recreate), size=e.size,
+                                mtime=e.mtime, policy=job.policy, dst_site=job.dst_site,
+                                links=job.links, link=e.is_link))
         job.status = DONE
         if children:
             self._add(children, after=job)

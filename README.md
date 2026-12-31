@@ -110,6 +110,9 @@ else changed the file meanwhile. On 2FA SSH servers you enter the code once; tra
 - **Server to server:** right-click → *Copy to another server…* (or to another folder on the same one)
 - **Speed limits** for all transfers and per server, and a plain-text **transfer log**
   (View → Transfer log…, `blamixfiles log`)
+- **Symbolic links:** copy what they point to (default), skip them, or recreate the same link on the other side
+  (SFTP, SCP, this computer): speed menu → *Symbolic links*, the sync window, or `--links`. Folder links that
+  loop are skipped
 - **Large queues:** tens of thousands of small files don't slow the queue itself down (folder uploads list each
   target folder once instead of asking about every file)
 - **Checksums:** optionally verify every transfer (SHA-256/MD5 on the server via `sha256sum`, FTP `HASH`,
