@@ -747,6 +747,16 @@ def test_delete_goes_to_the_trash_and_renames_can_be_undone(app, window, tmp_pat
         assert wait(app, lambda: warned)
         assert (local / "old.txt").read_text() == "someone else" and (local / "new.txt").read_text() == "old.txt"
 
+        # F2 onto a name that's in use: refused, both files stay, nothing to undo
+        said = []
+        left.message.connect(lambda text, error: said.append(text))
+        pick(left, "new.txt")
+        monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: ("old.txt", True)))
+        before = len(left.history)
+        left.rename_selected()
+        assert wait(app, lambda: any("already exists" in t for t in said))
+        assert (local / "old.txt").read_text() == "someone else" and len(left.history) == before
+
         # bulk rename is one step
         from blamixfiles.ui.tools import RenameDialog
         left.refresh()

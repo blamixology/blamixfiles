@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDialog, QHBoxLa
 
 from ..core.backends import STORAGE_CLASSES
 from ..core import undo
+from ..core.rename import rename_one
 from ..core.undo import History
 from ..core.vfs import BackendError, Cancelled, Entry
 from .bridge import on_ui
@@ -471,7 +472,7 @@ class FilePane(QWidget):
         def done(_result) -> None:
             self.history.push(self, [(e.path, dst)])
             self.open_dir(self.path, name)
-        self.session.run(lambda b: b.rename(e.path, dst), done, self._error)
+        self.session.run(lambda b: rename_one(b, e.path, dst), done, self._error)
 
     def undo_rename(self) -> None:
         """Ctrl+Z: give the last renamed or moved files their old names back, whichever side they're on."""

@@ -12,6 +12,8 @@ import os
 import re
 from dataclasses import dataclass
 
+from .vfs import BackendError
+
 BAD_CHARS = set('/\\\0')
 WIN_BAD = set('<>:"|?*')
 
@@ -97,6 +99,23 @@ def plan(names: list[str], rule: Rule, existing: set[str] | None = None, windows
             if key in taken:
                 it.problem = "a file with this name already exists"
     return items
+
+
+def taken(backend, name_wanted: str, current: str) -> bool:
+    """Would renaming `current` to `name_wanted` land on something else? (Both are full paths.)"""
+    if name_wanted == current:
+        return False
+    if name_wanted.casefold() != current.casefold():
+        return backend.stat(name_wanted) is not None      # (also finds another spelling on case-blind disks)
+    name = backend.basename(name_wanted)                  # only the case changes: look for the exact name
+    return any(e.name == name for e in backend.list(backend.parent(name_wanted)))
+
+
+def rename_one(backend, src: str, dst: str) -> None:
+    """Rename or move one item, never over an existing one (most servers and disks would just replace it)."""
+    if taken(backend, dst, src):
+        raise BackendError(f"{backend.basename(dst)} already exists: nothing was renamed.")
+    backend.rename(src, dst)
 
 
 def apply(backend, folder: str, items: list[Item]) -> list[tuple[Item, str]]:

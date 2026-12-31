@@ -5,7 +5,8 @@ import pytest
 
 from blamixfiles.core import undo
 from blamixfiles.core.backends.local import LocalBackend
-from blamixfiles.core.rename import Item, apply
+from blamixfiles.core.rename import Item, apply, rename_one
+from blamixfiles.core.vfs import BackendError
 
 
 @pytest.fixture
@@ -57,6 +58,21 @@ def test_case_only_rename(work):
     (work / "Readme").write_text("r")
     assert undo.undo(LocalBackend(), pairs(work, ("README", "Readme"))) == (1, [])
     assert [p.name for p in work.iterdir()] == ["README"]
+
+
+def test_rename_refuses_an_existing_name(work):
+    (work / "a").write_text("A")
+    (work / "b").write_text("B")
+    (work / "dir").mkdir()
+    (work / "dir" / "a").write_text("inner")
+    b = LocalBackend()
+    for dst in ("b", "dir/a", "dir"):
+        with pytest.raises(BackendError, match="already exists"):
+            rename_one(b, str(work / "a"), str(work / dst))
+    assert (work / "a").read_text() == "A" and (work / "b").read_text() == "B"
+    rename_one(b, str(work / "a"), str(work / "A"))              # only the case: allowed
+    rename_one(b, str(work / "A"), str(work / "c"))
+    assert sorted(p.name for p in work.iterdir()) == ["b", "c", "dir"]
 
 
 def test_history_keeps_only_real_changes():

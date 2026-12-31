@@ -35,6 +35,7 @@ from .core.backends.scp import SCPBackend
 from .core.backends.sftp import SFTPBackend
 from .core.errors import friendly
 from .core import undo
+from .core.rename import rename_one
 from .core.vfs import sort_entries
 from .models import Site, Store
 from .paths import transfer_log_path, vault_path
@@ -814,7 +815,7 @@ class BrowserScreen(Screen):
             if name and name.strip() and name.strip() != e.name:
                 dst = pane.backend.join(pane.backend.parent(e.path), name.strip())
                 def rename(b) -> None:
-                    b.rename(e.path, dst)
+                    rename_one(b, e.path, dst)
                     self.history.push(pane, [(e.path, dst)])
                 self._run(pane, rename, f"Renamed to {name.strip()}", select=dst)
         self.app.push_screen(PromptScreen("Rename", e.name), got)

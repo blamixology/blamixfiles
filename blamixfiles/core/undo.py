@@ -7,6 +7,8 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import dataclass
 
+from .rename import taken
+
 LIMIT = 50
 
 
@@ -32,13 +34,6 @@ class History:
         return len(self._items)
 
 
-def _taken(backend, old: str, new: str) -> bool:
-    if old.casefold() != new.casefold():
-        return backend.stat(old) is not None      # (also finds another spelling on case-blind disks)
-    name = backend.basename(old)                  # only the case changed: look for the exact name
-    return any(e.name == name for e in backend.list(backend.parent(old)))
-
-
 def undo(backend, pairs: list[tuple[str, str]]) -> tuple[int, list[str]]:
     """Give the files their old names back. Returns (how many, why each of the others stayed)."""
     failed: list[str] = []
@@ -50,7 +45,7 @@ def undo(backend, pairs: list[tuple[str, str]]) -> tuple[int, list[str]]:
             todo.append((old, new))
     while True:                     # a name is free if nothing has it, or what has it is moving away too
         leaving = {new for _, new in todo}
-        blocked = [(old, new) for old, new in todo if old not in leaving and _taken(backend, old, new)]
+        blocked = [(old, new) for old, new in todo if old not in leaving and taken(backend, old, new)]
         if not blocked:
             break
         for old, new in blocked:
