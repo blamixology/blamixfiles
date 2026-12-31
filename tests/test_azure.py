@@ -118,11 +118,18 @@ def test_big_upload_resumes_from_its_blocks(az, monkeypatch):
     monkeypatch.setattr(mod, "PART", 100_000)
     monkeypatch.setattr(mod, "MB", 100_000)
     data = os.urandom(450_000)
-    fake.fail_after_blocks = 2
-    with pytest.raises(PermissionError):
-        put(b, "/data/big", data)
+
+    def interrupted(path, after):
+        # one block at a time: in parallel, which of them arrive before the failure is down to luck
+        with monkeypatch.context() as m:
+            m.setattr(mod, "PARALLEL", 1)
+            fake.fail_after_blocks = after
+            with pytest.raises(PermissionError):
+                put(b, path, data)
+        fake.fail_after_blocks, fake.block_puts = None, []
+
+    interrupted("/data/big", 2)
     assert b.stat("/data/big") is None
-    fake.fail_after_blocks, fake.block_puts = None, []
 
     class Progress:
         sent = skipped = 0
@@ -138,10 +145,8 @@ def test_big_upload_resumes_from_its_blocks(az, monkeypatch):
     assert len(fake.block_puts) == 3 and (p.sent, p.skipped) == (250_000, 200_000)
 
     changed = os.urandom(100_000) + data[100_000:]              # only what differs is sent again
-    fake.fail_after_blocks, fake.block_puts = 3, []
-    with pytest.raises(PermissionError):
-        put(b, "/data/again", data)
-    fake.fail_after_blocks, fake.block_puts = None, []
+    fake.block_puts = []
+    interrupted("/data/again", 3)
     put(b, "/data/again", changed)
     assert get(b, "/data/again") == changed and len(fake.block_puts) == 3
 
