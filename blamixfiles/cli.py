@@ -716,9 +716,72 @@ def _undo(a, site, local_root: str, remote_root: str) -> int:
     return 1 if out.errors else 0
 
 
+def cmd_deploy(a) -> int:
+    from .core import deploy as D
+    if a.remote is None:                       # a saved deploy
+        saved = store().find_deploy(a.source)
+        if saved is None:
+            raise UsageError(f"No deploy named '{a.source}' (save one with --save, or in the app)")
+        prof = D.DeployProfile.from_dict(saved)
+        site = store().sites.get(prof.site_id)
+        if site is None:
+            raise UsageError(f"The site of deploy '{prof.name}' was deleted")
+        site = site.copy()
+    else:
+        site, remote_root = resolve(a.remote)
+        if not remote_root:
+            raise UsageError("Give the folder on the server: <site>:/path")
+        prof = D.DeployProfile(a.save or "deploy", site.id, os.path.abspath(a.source), remote_root)
+    if a.shared:
+        prof.shared = a.shared
+    if a.exclude:
+        prof.excludes = prof.excludes + a.exclude
+    if a.gitignore:
+        prof.gitignore = True
+    for name in ("keep", "before", "after"):
+        if getattr(a, name) is not None:
+            setattr(prof, name, getattr(a, name))
+    if a.save:
+        if site.id not in store().sites:
+            raise UsageError("Save this connection as a site first (a deploy belongs to a saved site)")
+        prof.name = a.save
+        store().save_deploy(prof.to_dict())
+        print(f"Saved. Run it with: blamixfiles deploy \"{prof.name}\"")
+        return 0
+    if site.production and not a.yes:
+        if not sys.stdin.isatty():
+            raise UsageError(f"{site.label} is marked as production: add --yes to deploy there from a script")
+        if not _yes(f"{site.label} is marked as production. "
+                    f"{'Roll back' if a.rollback else 'Deploy to'} {prof.remote_dir}?"):
+            return 1
+    log = (lambda s: None) if a.quiet else (lambda s: print(s, flush=True))
+    b = connect(site)
+    try:
+        if a.rollback:
+            result = D.rollback(prof, b, log)
+        else:
+            eng = E.TransferEngine(lambda s: connect(s), workers=4, policy="overwrite",
+                                   limit_up=a.limit * 1024, log_path=transfer_log_path(),
+                                   wait_online=a.wait_online)
+            try:
+                result = D.deploy(prof, site, b, eng, log)
+            except BaseException:
+                eng.cancel()
+                raise
+            finally:
+                eng.shutdown()
+    finally:
+        b.close()
+    for warning in result.warnings:
+        print(f"✖ {warning}", file=sys.stderr)
+    print(f"✔ {prof.remote_dir}/current is now release {result.release}"
+          + (f" (was {result.previous})" if result.previous else ""))
+    return 1 if any("failed" in w or "didn't run" in w for w in result.warnings) else 0
+
+
 # the sub-commands (the packaged app hands these to the command line instead of opening a window)
 COMMANDS = {"tui", "sites", "ls", "get", "put", "find", "du", "mkdir", "rm", "mv", "keygen", "copy-id", "sync",
-            "schedule", "watch", "profiles", "import", "log", "diagnostics", "login"}
+            "schedule", "watch", "profiles", "deploy", "import", "log", "diagnostics", "login"}
 
 
 def _duration(text: str) -> float:
@@ -871,6 +934,23 @@ def main(argv: list[str] | None = None) -> None:
     _links_argument(p)
     p.add_argument("-q", "--quiet", action="store_true")
     p.set_defaults(fn=cmd_sync)
+    p = sub.add_parser("deploy", help="release deploy over SSH: upload, switch `current`, keep old releases")
+    p.add_argument("source", help="a saved deploy name, or a local folder")
+    p.add_argument("remote", nargs="?", help="<site>:/path (when source is a folder)")
+    p.add_argument("--rollback", action="store_true", help="go back to the previous release")
+    p.add_argument("--save", metavar="NAME", help="save these settings as a deploy, without running it")
+    p.add_argument("--shared", action="append", metavar="FOLDER",
+                   help="a folder kept between releases, like uploads (repeatable)")
+    p.add_argument("--keep", type=int, help="releases to keep (default 5)")
+    p.add_argument("--before", metavar="COMMAND", help="run on the server, in the new release, before the switch")
+    p.add_argument("--after", metavar="COMMAND", help="run on the server after the switch")
+    p.add_argument("--exclude", action="append", metavar="PATTERN", help="don't upload what matches")
+    p.add_argument("--gitignore", action="store_true", help="don't upload what .gitignore lists")
+    p.add_argument("--yes", action="store_true", help="don't ask for production sites")
+    p.add_argument("--limit", type=int, default=0, metavar="KB/s")
+    _wait_argument(p)
+    p.add_argument("-q", "--quiet", action="store_true")
+    p.set_defaults(fn=cmd_deploy)
     p = sub.add_parser("watch", help="upload every file that changes in a local folder")
     p.add_argument("local", help="local folder to watch")
     p.add_argument("remote", help="<site>:/path or a URL")

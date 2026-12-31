@@ -32,7 +32,7 @@ def _q(path: str) -> str:
 
 class SCPBackend(Backend):
     name = "scp"
-    caps = Capabilities(copy=True, extra={"tar": True}, resume=False, rename=True, chmod=True, set_mtime=True,
+    caps = Capabilities(copy=True, extra={"tar": True, "deploy": True}, resume=False, rename=True, chmod=True, set_mtime=True,
                         symlinks=True, atomic_replace=True, partial_uploads=True)
 
     def __init__(self, site, interactive=None):
@@ -182,6 +182,9 @@ class SCPBackend(Backend):
 
     def rename(self, src: str, dst: str) -> None:
         self.run(f"mv -f -- {_q(src)} {_q(dst)}")
+
+    def replace_link(self, new: str, path: str) -> None:
+        self.run(ssh.switch_link_command(new, path))
 
     def chmod(self, path: str, mode: int) -> None:
         self.run(f"chmod {statmod.S_IMODE(mode):o} -- {_q(path)}")

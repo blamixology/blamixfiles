@@ -69,6 +69,12 @@ class _StubSFTP(SFTPServerInterface):
     # simulated symbolic links (real path -> target): creating real ones needs a privilege on Windows
     LINKS: dict[str, str] = {}
 
+    def _moved(self, old: str, new: str) -> None:
+        """Simulated links move with what is renamed, the link itself or a folder above it."""
+        self.LINKS.pop(new, None)
+        for key in [k for k in self.LINKS if k == old or k.startswith(old + os.sep)]:
+            self.LINKS[new + key[len(old):]] = self.LINKS.pop(key)
+
     def _attrs(self, st, real):
         a = SFTPAttributes.from_stat(st)
         if real in self.LINKS:
@@ -149,6 +155,7 @@ class _StubSFTP(SFTPServerInterface):
             os.rename(self._real(oldpath), new)
         except OSError as e:
             return SFTPServer.convert_errno(e.errno)
+        self._moved(self._real(oldpath), new)
         return SFTP_OK
 
     def posix_rename(self, oldpath, newpath):
@@ -156,6 +163,7 @@ class _StubSFTP(SFTPServerInterface):
             os.replace(self._real(oldpath), self._real(newpath))
         except OSError as e:
             return SFTPServer.convert_errno(e.errno)
+        self._moved(self._real(oldpath), self._real(newpath))
         return SFTP_OK
 
     def mkdir(self, path, attr):
@@ -226,7 +234,26 @@ class _SSHIface(paramiko.ServerInterface):
         ok = username == USER and password == PASSWORD
         return paramiko.AUTH_SUCCESSFUL if ok else paramiko.AUTH_FAILED
 
+    def _shell(self, channel, line: str) -> bool:
+        """A deploy's commands: `exit N` fails with N, anything else succeeds."""
+        m = re.match(r"^cd -- (.+) && \{ (.*)\n\}$", line, re.S)
+        if not m:
+            return False
+        self.commands.append(line)
+        folder = os.path.join(self.root, *shlex.split(m[1])[0].split("/"))
+        code = int(m[2].split()[1]) if m[2].startswith("exit ") else 0 if os.path.exists(folder) else 1
+
+        def run():
+            time.sleep(0.02)
+            channel.sendall(f"ran in {m[1]}".encode())
+            channel.send_exit_status(code)
+            channel.close()
+        threading.Thread(target=run, daemon=True).start()
+        return True
+
     def check_channel_exec_request(self, channel, command):
+        if self.root and self._shell(channel, command.decode("utf-8")):
+            return True
         if self.root and self._tar(channel, command.decode("utf-8")):
             return True
         args = shlex.split(command.decode("utf-8"))

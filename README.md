@@ -149,6 +149,11 @@ else changed the file meanwhile. On 2FA SSH servers you enter the code once; tra
   `.blamixfiles-backup/<date-time>/` on the same side, for the last 5 runs. *Sync → Undo last sync*, or
   `blamixfiles sync --undo "Deploy web"`, puts them back and removes what the run added; anything changed since
   is left alone. **On a web server, block access to `.blamixfiles-backup`**, or old files can be downloaded
+- **Release deploy (SSH):** *Sync → Release deploy* uploads a folder into `releases/<time>/`, links the shared
+  folders (`uploads`, logs), runs your command, then switches the `current` link in one step and keeps the last
+  5 releases; one click rolls back. Point the web server at `…/current`. A failed upload or command changes
+  nothing. Command line: `blamixfiles deploy ./dist web:/var/www/app --save site`, `blamixfiles deploy site`,
+  `blamixfiles deploy site --rollback`
 
 ### Edit
 

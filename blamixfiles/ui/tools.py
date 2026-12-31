@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QFil
 from ..core import rename as R
 from ..core import search as F
 from ..core.backends.local import LocalBackend
-from ..core.errors import friendly
+from ..core.errors import BackendError, friendly
 from .bridge import on_ui
 from .fmt import human_size, human_time
 from .theme import C, icon, style_window
@@ -589,6 +589,76 @@ class ScheduleDialog(_Dialog):
 
 
 # ======================================================================= after-sync hooks
+class DeployDialog(_Dialog):
+    """The settings of one release deploy. `profile()` raises BackendError for bad shared folders."""
+
+    def __init__(self, sites: list, data, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Release deploy")
+        self.setMinimumWidth(640)
+        self.data = data
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(22, 18, 22, 16)
+        form = QFormLayout()
+        self.name = QLineEdit(data.name)
+        self.site = QComboBox()
+        for s in sites:
+            self.site.addItem(s.label + ("  ·  PRODUCTION" if s.production else ""), s.id)
+        self.site.setCurrentIndex(max(0, self.site.findData(data.site_id)))
+        self.local_dir = QLineEdit(data.local_dir)
+        self.remote_dir = QLineEdit(data.remote_dir, placeholderText="/var/www/app")
+        self.shared = QLineEdit(", ".join(data.shared), placeholderText="uploads, storage/logs")
+        self.keep = QSpinBox(minimum=1, maximum=100, value=data.keep)
+        self.before = QLineEdit(data.before, placeholderText="on the server, in the new release")
+        self.after = QLineEdit(data.after, placeholderText="e.g. sudo systemctl reload php-fpm")
+        self.excludes = QLineEdit(", ".join(data.excludes))
+        self.gitignore = QCheckBox("Also leave out what .gitignore lists")
+        self.gitignore.setChecked(data.gitignore)
+        for label, widget in (("Name", self.name), ("SSH site", self.site), ("Upload this folder", self.local_dir),
+                              ("Into", self.remote_dir), ("Shared folders", self.shared),
+                              ("Releases to keep", self.keep), ("Before the switch", self.before),
+                              ("After the switch", self.after), ("Don't upload", self.excludes),
+                              ("", self.gitignore)):
+            form.addRow(label, widget)
+        lay.addLayout(form)
+        hint = QLabel("Files go to releases/<time>/ inside the folder above, then the link \"current\" is "
+                      "switched to it. Point the web server at …/current. The commands run on the server.",
+                      objectName="Hint")
+        hint.setWordWrap(True)
+        lay.addWidget(hint)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        cancel = QPushButton("Cancel")
+        cancel.clicked.connect(self.reject)
+        ok = QPushButton("Save", objectName="Primary")
+        ok.clicked.connect(self._save)
+        row.addWidget(cancel)
+        row.addWidget(ok)
+        lay.addLayout(row)
+
+    def _save(self) -> None:
+        try:
+            p = self.profile()
+        except BackendError as e:
+            QMessageBox.warning(self, "Release deploy", str(e))
+            return
+        if not (p.name and p.local_dir and p.remote_dir.startswith("/") and p.remote_dir.rstrip("/")):
+            QMessageBox.warning(self, "Release deploy", "Give a name, the folder to upload, and the full "
+                                "path on the server (not /).")
+            return
+        self.accept()
+
+    def profile(self):
+        from ..core import deploy as D
+
+        def items(edit) -> list[str]:
+            return [x.strip() for x in edit.text().split(",") if x.strip()]
+        return D.DeployProfile(self.name.text().strip(), self.site.currentData(), self.local_dir.text().strip(),
+                               self.remote_dir.text().strip(), D.clean_shared(items(self.shared)),
+                               self.keep.value(), self.before.text().strip(), self.after.text().strip(),
+                               items(self.excludes), self.gitignore.isChecked())
+
+
 class HooksDialog(_Dialog):
     def __init__(self, command: str, webhook: str, parent=None):
         super().__init__(parent)

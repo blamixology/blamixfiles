@@ -917,3 +917,28 @@ def test_sync_backup_and_undo_from_the_menu(app, window, tmp_path, monkeypatch):
         assert wait(app, lambda: rollback.runs(key) and "sig" in rollback.runs(key)[-1]["ops"][0])
         window.undo_sync(window.store.find_profile("Deploy"))
         assert wait(app, lambda: (root / "www" / "page.html").read_text() == "old" and not rollback.runs(key))
+
+
+def test_release_deploy_from_the_menu(app, window, tmp_path, monkeypatch):
+    from blamixfiles.core import deploy as D
+    from blamixfiles.ui.tools import DeployDialog
+    monkeypatch.setenv("BLAMIXFILES_HOME", str(tmp_path / "home"))
+    local, root = tmp_path / "dist", tmp_path / "srv"
+    local.mkdir()
+    (root / "app").mkdir(parents=True)
+    (local / "index.html").write_text("v1")
+    with SFTPTestServer(root) as srv:
+        site = Site(name="web", protocol="sftp", host="127.0.0.1", port=srv.port, username=USER,
+                    password=PASSWORD)
+        window.store.upsert(site)
+        window.open_site(window.store.sites[site.id])
+        assert wait(app, lambda: window.site_tabs()[0].remote.path)     # connected, host key trusted
+
+        dlg = DeployDialog([site], D.DeployProfile("Web", site.id, str(local), "/app", shared=["uploads"]))
+        assert dlg.profile().shared == ["uploads"] and dlg.profile().keep == 5
+        window.store.save_deploy(dlg.profile().to_dict())
+        window.reload_profiles()
+        assert any("Release deploy" in a.text() for a in window.sync_menu.actions())
+        window.run_deploy(window.store.find_deploy("web"))
+        assert wait(app, lambda: not window._deploying), "deploy did not finish"
+        assert len(list((root / "app" / "releases").iterdir())) == 1 and (root / "app" / "shared" / "uploads").is_dir()

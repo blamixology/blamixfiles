@@ -455,3 +455,10 @@ def copy_file(client, src: str, dst: str, tick=None) -> None:
             raise CopyUnsupported("cp failed on the server")
     finally:
         chan.close()
+
+
+def switch_link_command(new: str, path: str) -> str:
+    """mv that replaces a link to a folder instead of moving into it (GNU/BusyBox -T, BSD -h)."""
+    import shlex
+    pair = f"{shlex.quote(new)} {shlex.quote(path)}"
+    return f"mv -Tf -- {pair} 2>/dev/null || mv -hf -- {pair}"

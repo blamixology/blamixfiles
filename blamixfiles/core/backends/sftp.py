@@ -16,7 +16,7 @@ WINDOW = 64 * BLOCK          # requested at once when memory has to stay bounded
 
 class SFTPBackend(Backend):
     name = "sftp"
-    caps = Capabilities(extra={"stream_upload": True, "tar": True}, copy=True, resume=True, rename=True, chmod=True, set_mtime=True,
+    caps = Capabilities(extra={"stream_upload": True, "tar": True, "deploy": True}, copy=True, resume=True, rename=True, chmod=True, set_mtime=True,
                         symlinks=True, atomic_replace=True, partial_uploads=True)
 
     def __init__(self, site, interactive=None):
@@ -132,6 +132,17 @@ class SFTPBackend(Backend):
         if self.stat(dst) is not None:
             self.sftp.remove(dst)
         self.sftp.rename(src, dst)
+
+    def replace_link(self, new: str, path: str) -> None:
+        # never "remove, then rename": the link must not be missing for a moment
+        try:
+            self.sftp.posix_rename(new, path)
+        except IOError as e:
+            if "supported" not in str(e).lower():
+                raise
+            code, _, err = self._exec(ssh.switch_link_command(new, path))
+            if code != 0:
+                raise BackendError(f"The server can't switch a link in one step: {err.strip()}") from None
 
     def copy(self, src: str, dst: str, tick=None) -> None:
         ssh.copy_file(self.client, src, dst, tick)

@@ -139,11 +139,12 @@ class Store:
             self.sites[s.id] = s
         self.bookmarks: list[dict] = list(data.get("bookmarks", []))
         self.sync_profiles: list[dict] = list(data.get("sync_profiles", []))
+        self.deploy_profiles: list[dict] = list(data.get("deploy_profiles", []))
 
     def to_dict(self) -> dict:
         return {"version": 1, "sites": [asdict(s) for s in self.sites.values()],
                 "groups": sorted(self.groups), "bookmarks": self.bookmarks,
-                "sync_profiles": self.sync_profiles}
+                "sync_profiles": self.sync_profiles, "deploy_profiles": self.deploy_profiles}
 
     def save(self) -> None:
         self.vault.save(self.to_dict())
@@ -171,6 +172,7 @@ class Store:
             if s.jump_id == site_id:
                 s.jump_id = ""
         self.sync_profiles = [p for p in self.sync_profiles if p.get("site_id") != site_id]
+        self.deploy_profiles = [p for p in self.deploy_profiles if p.get("site_id") != site_id]
         self.save()
 
     # ---- sync profiles (stored as dicts; see core.sync.SyncProfile)
@@ -187,6 +189,20 @@ class Store:
         self.sync_profiles = [p for p in self.sync_profiles if p["name"].lower() != name.lower()]
         from .core.syncstate import forget
         forget(name)
+        self.save()
+
+    # ---- release deploys (stored as dicts; see core.deploy.DeployProfile)
+    def save_deploy(self, profile: dict) -> None:
+        self.deploy_profiles = [p for p in self.deploy_profiles if p["name"].lower() != profile["name"].lower()]
+        self.deploy_profiles.append(profile)
+        self.deploy_profiles.sort(key=lambda p: p["name"].lower())
+        self.save()
+
+    def find_deploy(self, name: str) -> dict | None:
+        return next((p for p in self.deploy_profiles if p["name"].lower() == name.lower()), None)
+
+    def delete_deploy(self, name: str) -> None:
+        self.deploy_profiles = [p for p in self.deploy_profiles if p["name"].lower() != name.lower()]
         self.save()
 
     def touch(self, site_id: str) -> None:

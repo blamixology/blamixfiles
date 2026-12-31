@@ -174,6 +174,10 @@ class Backend:
         """Create a link at `path` pointing to `target` (only where caps.symlinks)."""
         raise BackendError("Symbolic links aren't supported here")
 
+    def replace_link(self, new: str, path: str) -> None:
+        """Move the link `new` over the link `path` in one step (where caps.extra["deploy"])."""
+        raise BackendError("Switching a link isn't supported here")
+
     def command(self, line: str):
         """Start a shell command on the server and return its SSH channel (where caps.extra["tar"])."""
         raise BackendError("This server doesn't run commands")

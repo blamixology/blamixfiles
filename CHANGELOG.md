@@ -14,6 +14,7 @@
 - Two-way sync profiles remember the last run: deletes now propagate (also in scheduled and `--yes` runs; they never did before), one-sided changes go the right way, and files changed on both sides can be kept as two copies (`--keep-both`)
 - Filters for sync and watch use `.gitignore` syntax, can read the folder's `.gitignore` files (`--gitignore`), and sync can be limited by size and age (`--max-size`, `--newer`). A trailing `/` now means folders only; mirror mode no longer deletes a folder that holds left-out files
 - Sync can keep what it replaces or deletes in `.blamixfiles-backup` (`--backup`), and undo the last runs (*Sync → Undo last sync*, `sync --undo`)
+- Release deploy for SSH sites: releases folder, shared folders, atomic `current` switch, commands before and after, rollback (*Sync → Release deploy*, `blamixfiles deploy`)
 
 ## 1.2.0 - 2026-10-09
 

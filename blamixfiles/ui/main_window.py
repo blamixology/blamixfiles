@@ -556,6 +556,7 @@ class MainWindow(QMainWindow):
             f.addSeparator()
         act(f, "Close tab", lambda: self.close_tab(self.tabs.currentIndex()), "Ctrl+W")
         act(f, "Quit", self.close, "Ctrl+Q")
+        self._deploying: set[str] = set()
         self.sync_menu = mb.addMenu("&Sync")
         self.reload_profiles()
         v = mb.addMenu("&View")
@@ -699,6 +700,9 @@ class MainWindow(QMainWindow):
         for p in self.store.sync_profiles:
             if p["site_id"] in self.store.sites:
                 entries.append((p["name"], "sync profile", lambda p=p: self.run_profile(p), "sync"))
+        for d in self.store.deploy_profiles:
+            if d["site_id"] in self.store.sites:
+                entries.append((d["name"], "release deploy", lambda d=d: self.run_deploy(d), "upload"))
         actions = [("New site", self.new_site, "plus"), ("Compare & sync current tab", self.open_sync, "sync"),
                    ("Import from FileZilla", self.import_filezilla, "import"),
                    ("Import from WinSCP", self.import_winscp, "import"),
@@ -769,6 +773,14 @@ class MainWindow(QMainWindow):
         m.clear()
         a = m.addAction(icon("sync"), "Compare && sync current tab…", lambda: self.open_sync())
         a.setShortcut(QKeySequence("Ctrl+Shift+S"))
+        rm = m.addMenu(icon("upload"), "Release deploy")
+        rm.addAction("New release deploy…", lambda: self.edit_deploy())
+        for d in self.store.deploy_profiles:
+            sub = rm.addMenu(d["name"])
+            sub.addAction("Deploy now", lambda d=d: self.run_deploy(d))
+            sub.addAction("Roll back to the previous release", lambda d=d: self.run_deploy(d, back=True))
+            sub.addAction("Edit…", lambda d=d: self.edit_deploy(d))
+            sub.addAction("Delete", lambda d=d: self._delete_deploy(d["name"]))
         w = m.addAction(icon("eye"), "Watch local folder && upload changes", self.toggle_watch)
         w.setShortcut(QKeySequence("Ctrl+Shift+W"))
         profiles = self.store.sync_profiles
@@ -828,6 +840,72 @@ class MainWindow(QMainWindow):
             threading.Thread(target=work, daemon=True, name="sync-finish").start()
         timer.timeout.connect(check)
         timer.start()
+
+    # ------------------------------------------------------------ release deploy
+    def edit_deploy(self, p: dict | None = None) -> None:
+        from ..core import deploy as D
+        from .tools import DeployDialog
+        sites = sorted((s for s in self.store.sites.values() if s.is_ssh), key=lambda s: s.label.lower())
+        if not sites:
+            self.show_message("Release deploy needs a saved SFTP or SCP site", True)
+            return
+        if p:
+            data = D.DeployProfile.from_dict(p)
+        else:
+            tab = self.tabs.currentWidget()
+            here = isinstance(tab, SiteTab) and tab.remote_session.site.is_ssh
+            data = D.DeployProfile("", tab.remote_session.site.id if here else sites[0].id,
+                                   tab.local.path if here else "", tab.remote.path if here else "")
+        dlg = DeployDialog(sites, data, self)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        new = dlg.profile()
+        if p and p["name"].lower() != new.name.lower():
+            self.store.delete_deploy(p["name"])
+        self.store.save_deploy(new.to_dict())
+        self.reload_profiles()
+
+    def run_deploy(self, p: dict, back: bool = False) -> None:
+        from ..core import deploy as D
+        prof = D.DeployProfile.from_dict(p)
+        site = self.store.sites.get(prof.site_id)
+        if site is None:
+            return
+        if prof.name in self._deploying:
+            self.show_message(f"“{prof.name}” is already being deployed", True)
+            return
+        what = "Go back to the previous release" if back else "Deploy"
+        if (back or site.production) and QMessageBox.question(
+                self, what, f"{what}: “{prof.name}”\n\n{site.label}:{prof.remote_dir}"
+                + ("\n\nThis is a PRODUCTION server." if site.production else "")) != QMessageBox.Yes:
+            return
+        self._deploying.add(prof.name)
+
+        def log(text: str) -> None:
+            on_ui(lambda: self.show_message(f"{prof.name}: {text}"))
+
+        def work() -> None:
+            try:
+                b = self.engine.connector(site)
+                try:
+                    result = D.rollback(prof, b, log) if back else D.deploy(prof, site, b, self.engine, log)
+                finally:
+                    b.close()
+                text = f"{prof.name}: now on release {result.release}"
+                if result.warnings:
+                    text += ". " + "; ".join(result.warnings)
+                problem = any("failed" in w or "didn't run" in w for w in result.warnings)
+            except Exception as e:  # noqa: BLE001
+                text, problem = f"{prof.name}: not switched. {friendly(e)}", True
+            self._deploying.discard(prof.name)
+            on_ui(lambda: self.show_message(text, problem))
+        threading.Thread(target=work, daemon=True, name="deploy").start()
+
+    def _delete_deploy(self, name: str) -> None:
+        if QMessageBox.question(self, "Delete deploy", f"Delete the deploy “{name}”? Nothing on the "
+                                "server is touched.") == QMessageBox.Yes:
+            self.store.delete_deploy(name)
+            self.reload_profiles()
 
     def undo_sync(self, p: dict) -> None:
         from ..core import rollback
