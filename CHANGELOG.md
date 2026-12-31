@@ -115,3 +115,4 @@ Large queues are much faster (20,000 small files over SFTP: 3.4x in the benchmar
 Symbolic links can be followed, skipped or recreated (transfers, sync profiles, `--links`); a folder link that loops no longer uploads forever.
 Copying within one server is done by the server (SFTP/SCP, S3, WebDAV, Google Drive, Dropbox, OneDrive); new *Duplicate* in the right-click menu. S3 renames of files over 5 GB work now.
 Server-to-server copies no longer need a temporary file for most targets, respect both sites' speed limits, are verified when checksums are on, and never leave a half file under the final name.
+New per-site option for SFTP/SCP: send or fetch new folders of many small files as one tar stream. Fixed: SCP sites could get a cut-off folder listing or command output from OpenSSH servers.

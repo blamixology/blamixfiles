@@ -10,6 +10,7 @@ import os
 import re
 import shlex
 import stat as statmod
+import time
 from typing import BinaryIO
 
 import paramiko
@@ -31,7 +32,7 @@ def _q(path: str) -> str:
 
 class SCPBackend(Backend):
     name = "scp"
-    caps = Capabilities(copy=True, resume=False, rename=True, chmod=True, set_mtime=True,
+    caps = Capabilities(copy=True, extra={"tar": True}, resume=False, rename=True, chmod=True, set_mtime=True,
                         symlinks=True, atomic_replace=True, partial_uploads=True)
 
     def __init__(self, site, interactive=None):
@@ -76,14 +77,18 @@ class SCPBackend(Backend):
         chan = self._channel(command)
         out, err = bytearray(), bytearray()
         while True:
+            # The exit status can arrive before the last of the output (OpenSSH does that):
+            # only the end of the stream means there is nothing more. Looked at first, so
+            # data that came before it is still seen below.
+            ended = chan.eof_received or chan.closed
             if chan.recv_ready():
                 out += chan.recv(65536)
             if chan.recv_stderr_ready():
                 err += chan.recv_stderr(65536)
-            if chan.exit_status_ready() and not chan.recv_ready() and not chan.recv_stderr_ready():
+            if ended and chan.exit_status_ready() and not chan.recv_ready() and not chan.recv_stderr_ready():
                 break
             if not (chan.recv_ready() or chan.recv_stderr_ready()):
-                chan.status_event.wait(0.05)
+                time.sleep(0.005) if chan.exit_status_ready() else chan.status_event.wait(0.05)
         code = chan.recv_exit_status()
         chan.close()
         o, e = out.decode("utf-8", "replace"), err.decode("utf-8", "replace").strip()
@@ -154,6 +159,9 @@ class SCPBackend(Backend):
 
     def copy(self, src: str, dst: str, tick=None) -> None:
         ssh.copy_file(self.client, src, dst, tick)
+
+    def command(self, line: str):
+        return self._channel(line)
 
     def readlink(self, path: str) -> str:
         return self.run(f"readlink -- {_q(path)}")[1].rstrip("\r\n")

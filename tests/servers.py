@@ -5,6 +5,9 @@ import datetime
 import os
 import posixpath
 import shutil
+import io
+import re
+import tarfile
 import shlex
 import time
 import socket
@@ -224,6 +227,8 @@ class _SSHIface(paramiko.ServerInterface):
         return paramiko.AUTH_SUCCESSFUL if ok else paramiko.AUTH_FAILED
 
     def check_channel_exec_request(self, channel, command):
+        if self.root and self._tar(channel, command.decode("utf-8")):
+            return True
         args = shlex.split(command.decode("utf-8"))
         if not self.root or args[:3] != ["cp", "-p", "--"] or len(args) != 5:
             return False
@@ -237,6 +242,39 @@ class _SSHIface(paramiko.ServerInterface):
                 channel.send_exit_status(0)
             except OSError:
                 channel.send_exit_status(1)
+            channel.close()
+        threading.Thread(target=run, daemon=True).start()
+        return True
+
+    def _tar(self, channel, line: str) -> bool:
+        m = re.match(r"^cd -- (.+) && tar (-xf -|-cf - -T -) 2>/dev/null$", line)
+        if line != "command -v tar >/dev/null 2>&1" and not m:
+            return False
+        self.commands.append(line)
+
+        def run():
+            time.sleep(0.02)
+            code = 0
+            try:
+                if m:
+                    folder = os.path.join(self.root, *shlex.split(m[1])[0].split("/"))
+                    if not os.path.isdir(folder):
+                        raise OSError("no such folder")
+                    stdin = channel.makefile("rb")
+                    if m[2] == "-xf -":
+                        with tarfile.open(fileobj=stdin, mode="r|") as tar:
+                            tar.extractall(folder)
+                        stdin.read()
+                    else:
+                        names = stdin.read().decode("utf-8").splitlines()
+                        out = io.BytesIO()
+                        with tarfile.open(fileobj=out, mode="w", format=tarfile.GNU_FORMAT) as tar:
+                            for name in names:
+                                tar.add(os.path.join(folder, name), arcname=name, recursive=False)
+                        channel.sendall(out.getvalue())
+            except Exception:  # noqa: BLE001
+                code = 1
+            channel.send_exit_status(code)
             channel.close()
         threading.Thread(target=run, daemon=True).start()
         return True

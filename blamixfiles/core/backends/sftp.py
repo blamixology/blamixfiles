@@ -16,7 +16,7 @@ WINDOW = 64 * BLOCK          # requested at once when memory has to stay bounded
 
 class SFTPBackend(Backend):
     name = "sftp"
-    caps = Capabilities(extra={"stream_upload": True}, copy=True, resume=True, rename=True, chmod=True, set_mtime=True,
+    caps = Capabilities(extra={"stream_upload": True, "tar": True}, copy=True, resume=True, rename=True, chmod=True, set_mtime=True,
                         symlinks=True, atomic_replace=True, partial_uploads=True)
 
     def __init__(self, site, interactive=None):
@@ -139,6 +139,11 @@ class SFTPBackend(Backend):
         a, b = self.stat(src), self.stat(dst)
         if not a or not b or a.size != b.size or abs(a.mtime - b.mtime) > 2:
             raise CopyUnsupported("The server's shell doesn't see the same files as SFTP")
+
+    def command(self, line: str):
+        chan = self.client.get_transport().open_session(timeout=15)
+        chan.exec_command(line)
+        return chan
 
     def readlink(self, path: str) -> str:
         return self.sftp.readlink(path) or ""

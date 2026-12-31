@@ -24,6 +24,7 @@ from typing import Callable
 
 from .errors import friendly, is_connection_error, is_unreachable
 from .links import FOLLOW, RECREATE, SKIP, loops, portable, stays_inside
+from . import tarstream
 from .checksum import ALGOS
 from .partial import is_part, part_name
 from .pipe import Pipe
@@ -669,6 +670,10 @@ class TransferEngine:
     def _expand(self, job: Job, b: Backend) -> None:
         children: list[Job] = []
         mode = job.links or self.links
+        # one tar stream for a new folder of small files (never with checksums: those go file by file)
+        if (job.site.tar_small_files and b.caps.extra.get("tar") and not self.verify
+                and self._bundle(job, b, mode)):
+            return
         if job.kind == "upload":
             recreate = mode == RECREATE and b.caps.symlinks
             b.makedirs(job.dst)
@@ -717,6 +722,45 @@ class TransferEngine:
         job.status = DONE
         if children:
             self._add(children, after=job)
+
+    def _bundle(self, job: Job, b: Backend, mode: str) -> bool:
+        def tick() -> None:
+            if job.cancel_flag:
+                raise Cancelled()
+
+        def set_total(n: int) -> None:
+            job.size = n
+        job.done = job.resumed_from = 0
+        progress = self._progress(job)
+        up = job.kind == "upload"
+        if up:
+            left = tarstream.upload(b, job.src, job.dst, True, set_total, progress, tick)
+        else:
+            left = tarstream.download(b, job.src, job.dst, self.preserve_mtime, safe_local_name,
+                                      set_total, progress, tick)
+        if left is None:
+            job.done = job.size = 0
+            return False
+        children = []
+        for x in left:
+            parts = x.rel.split("/")
+            if x.is_link and (mode == SKIP or (not up and x.is_dir and mode != RECREATE)):
+                continue
+            if up:
+                child = Job("upload", job.site, x.source, b.join(job.dst, *parts), is_dir=x.is_dir, size=x.size,
+                            mtime=x.mtime, policy=job.policy, links=job.links, link=x.is_link)
+                if x.is_dir and mode != RECREATE and loops(x.source):
+                    child.status, child.error = SKIPPED, "Link loops back to a folder above it: skipped"
+            else:
+                child = Job("download", job.site, x.source, os.path.join(job.dst, *parts),
+                            is_dir=x.is_dir and not (x.is_link and mode == RECREATE), size=x.size, mtime=x.mtime,
+                            policy=job.policy, links=job.links, link=x.is_link, root=job.root or job.dst)
+            children.append(child)
+        job.done = job.size
+        job.status = DONE
+        if children:
+            self._add(children, after=job)
+        return True
 
     @staticmethod
     def _listing(b: Backend, folder: str) -> tuple[dict[str, Entry], set[str]] | None:

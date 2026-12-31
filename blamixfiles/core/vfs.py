@@ -174,6 +174,10 @@ class Backend:
         """Create a link at `path` pointing to `target` (only where caps.symlinks)."""
         raise BackendError("Symbolic links aren't supported here")
 
+    def command(self, line: str):
+        """Start a shell command on the server and return its SSH channel (where caps.extra["tar"])."""
+        raise BackendError("This server doesn't run commands")
+
     def checksum(self, path: str, algos: tuple[str, ...] = ("sha256", "md5")) -> tuple[str, str] | None:
         """(algo, hex digest) computed on the server, or None if it can't."""
         return None

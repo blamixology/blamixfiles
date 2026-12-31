@@ -114,7 +114,7 @@ The largest cost was not the job scan but the saved queue: one disk flush per st
 |----|--------|-------|------|--------|
 | T1 | ✅ | **Server-side copy.** `Backend.copy(src, dst)` plus `caps.copy`. S3 `CopyObject` (multipart copy above 5 GB), WebDAV `COPY`, SFTP/SCP `cp -a` through the SSH connection, the copy calls of Google Drive, Dropbox and OneDrive. The engine uses it when source and target are the same site, and falls back to the relay otherwise. Also "Duplicate" in the right-click menu. Check each provider's current API documentation before coding. | M | test per backend: copy inside one server moves 0 bytes through the client (counted in the progress callback) |
 | T2 | ✅ | **Relay without a temp file.** A bounded in-memory pipe between download and upload for target backends that take a stream (keep the temp file where a backend needs the size or `seek`: note which ones in `caps.extra`). Apply per-site limits and the checksum pass to relay jobs (finding 8). | M | test: relay of a 200 MB file creates no temp file and verifies; throttled site is respected |
-| T3 | ⬜ | **Many small files over SSH.** When a folder upload or download to an SSH site has more than a threshold of small files and the server has `tar`, send them as one `tar` stream through an exec channel and unpack on the other side. Off by default per site until the benchmark from R4 shows the gain; falls back silently. | L | R4 benchmark: 20,000 small files at least 5x faster against OpenSSH; identical tree and times afterwards |
+| T3 | ✅ | **Many small files over SSH.** When a folder upload or download to an SSH site has more than a threshold of small files and the server has `tar`, send them as one `tar` stream through an exec channel and unpack on the other side. Off by default per site until the benchmark from R4 shows the gain; falls back silently. | L | R4 benchmark: 20,000 small files at least 5x faster against OpenSSH; identical tree and times afterwards |
 
 ### Phase S: sync and deploy
 
@@ -128,6 +128,11 @@ The largest cost was not the job scan but the saved queue: one disk flush per st
 T2 benchmark (2026-12-31, 200 MB between two in-process SFTP servers, loopback, two runs each):
 before 4.9 s and 5.0 s with 200 MB written to a temp file; after 4.9 s and 5.0 s with none. Latency not measured.
 Streamed: targets on SFTP, FTP, SMB, this computer, Dropbox. Temp file still: SCP, S3, WebDAV, Google Drive, OneDrive.
+
+T3 benchmark (2026-12-31, 20,000 files of 1 KB, Windows client, OpenSSH 8.2 under WSL2 on the same PC,
+4 workers, two runs): upload 15.8-17.0 s file by file, 2.3-3.2 s as one stream; download 32.6-33.0 s file by file,
+6.3-6.4 s as one stream. Network latency not measured (file by file would suffer more from it). The stream is
+used only for a folder that is new on the receiving side, with checksums off; the site setting stays off by default.
 
 ### Phase C: connect
 

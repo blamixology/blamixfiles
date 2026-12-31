@@ -48,6 +48,7 @@ class Site:
     parallel: int = 3                 # simultaneous transfers for this site
     limit_up_kb: int = 0              # speed limit for this site in KB/s (0 = none), on top of the global one
     limit_down_kb: int = 0
+    tar_small_files: bool = False     # SFTP/SCP: send new folders of small files as one tar stream
     oauth_client_id: str = ""         # cloud drives: the app registration (empty = BLAMIXFILES_<P>_CLIENT_ID)
     oauth_client_secret: str = ""
     oauth_token: str = ""             # JSON: access + refresh token (kept in the vault)

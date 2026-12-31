@@ -434,6 +434,10 @@ class SiteDialog(_Base):
         self.limit_down.setValue(s.limit_down_kb)
         for w in (self.limit_up, self.limit_down):
             w.setToolTip("Applies to this server only, on top of the limit in the transfer queue.")
+        self.tar = QCheckBox("Send new folders with many small files as one stream")
+        self.tar.setChecked(s.tar_small_files)
+        self.tar.setToolTip("Much faster for thousands of small files. Needs a shell and tar on the server.\n"
+                            "Used only when the folder doesn't exist yet and checksums are off.")
         self.notes = QPlainTextEdit(s.notes)
         self.notes.setFixedHeight(60)
         # cloud drives: the app registration + the browser sign-in
@@ -475,6 +479,7 @@ class SiteDialog(_Base):
         form.addRow("Parallel transfers", self.parallel)
         form.addRow("Upload limit", self.limit_up)
         form.addRow("Download limit", self.limit_down)
+        form.addRow("Small files", self.tar)
         form.addRow("Notes", self.notes)
         self.form = form
         lay.addLayout(form)
@@ -536,6 +541,7 @@ class SiteDialog(_Base):
         self.form.setRowVisible(self.tz, proto.startswith("ftp"))
         self.form.setRowVisible(self.region, s3)
         self.form.setRowVisible(self.jump, ssh_ and self.jump.count() > 1)
+        self.form.setRowVisible(self.tar, ssh_)
         for w in (self.client_id, self.signin_widget):
             self.form.setRowVisible(w, cloud)
         self.form.setRowVisible(self.client_secret, proto == "gdrive")
@@ -636,6 +642,7 @@ class SiteDialog(_Base):
         s.parallel = self.parallel.value()
         s.limit_up_kb = self.limit_up.value()
         s.limit_down_kb = self.limit_down.value()
+        s.tar_small_files = s.is_ssh and self.tar.isChecked()
         s.oauth_client_id = self.client_id.text().strip()
         s.oauth_client_secret = self.client_secret.text().strip()
         s.oauth_token = self.oauth_token
