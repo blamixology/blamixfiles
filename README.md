@@ -102,6 +102,9 @@ else changed the file meanwhile. On 2FA SSH servers you enter the code once; tra
 - **Dual-pane browser:** this computer on the left, the server on the right, each with a folder tree;
   drag & drop between panes, from Explorer/Finder, and out to Explorer/Finder/the desktop; filter, sort,
   rename, delete, new file, new folder, permissions (chmod), copy path; tabs reopen where you left off
+- **Way back:** deleting on this computer goes to the Recycle Bin / Trash (**Shift+Delete** deletes for good;
+  deletes on a server are still permanent). **Ctrl+Z** undoes the last rename, move or bulk rename on either
+  side, and never overwrites a file that has taken the old name since
 - **Search a server (Ctrl+Shift+F):** by name (wildcards), size and age, in a folder and everything below it;
   open the result's folder or download the hits. Right-click a folder → **Calculate size**
 - **Bulk rename:** select several files → *Rename several…*: find/replace (or regex), change case, number
@@ -259,7 +262,7 @@ blamixfiles tui
 Unlock the vault, pick a site (`/` filters, `u` opens an address, `n`/`e`/`d` add, edit, delete a site), then
 browse this computer on the left and the server on the right. `Tab` switches pane, `Space` marks files,
 `F5`/`c` copies to the other pane (with the same queue as the app: parallel, resume, "file exists" questions),
-`F7`/`m` new folder, `F2`/`r` rename, `Del`/`d` delete, `v` view a text file, `e`/`F4` edit it in `$EDITOR`
+`F7`/`m` new folder, `F2`/`r` rename (`Ctrl+Z`/`u` undoes it), `Del`/`d` delete (permanent here), `v` view a text file, `e`/`F4` edit it in `$EDITOR`
 (uploaded again on save, with a check that nobody changed it meanwhile), `h` hidden files, `x` cancel
 transfers, `t` retry failed, `Esc` back to the sites. SSH two-factor prompts are asked on screen. Themes are
 the app's (`Ctrl+P` → "Change theme").

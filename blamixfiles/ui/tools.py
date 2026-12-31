@@ -310,6 +310,10 @@ class RenameDialog(_Dialog):
         self.apply_btn.setEnabled(False)
 
         def done(failed) -> None:
+            kept = {it.old for it, _ in failed}
+            join = self.pane.session.backend.join
+            self.pane.history.push(self.pane, [(join(folder, it.old), join(folder, it.new))
+                                               for it in items if it.old not in kept])
             if failed:
                 QMessageBox.warning(self, "Rename", "Some names couldn't be changed:\n\n"
                                     + "\n".join(f"{it.old}: {err}" for it, err in failed[:12]))

@@ -34,6 +34,7 @@ from .core.backends.local import LocalBackend
 from .core.backends.scp import SCPBackend
 from .core.backends.sftp import SFTPBackend
 from .core.errors import friendly
+from .core import undo
 from .core.vfs import sort_entries
 from .models import Site, Store
 from .paths import transfer_log_path, vault_path
@@ -602,6 +603,7 @@ class BrowserScreen(Screen):
         Binding("f5,c", "copy", "Copy →/←"),
         Binding("f7,m", "mkdir", "New folder"),
         Binding("f2,r", "rename", "Rename"),
+        Binding("ctrl+z,u", "undo", "Undo rename"),
         Binding("delete,d", "delete", "Delete"),
         Binding("ctrl+r", "refresh", "Refresh"),
         Binding("h", "hidden", "Hidden files"),
@@ -625,6 +627,7 @@ class BrowserScreen(Screen):
         self.remote = FilePane(site.label, backend, id="remote")
         self.engine: E.TransferEngine | None = None
         self.policy = "ask"
+        self.history = undo.History()
         self._events: collections.deque = collections.deque()
 
     def compose(self) -> ComposeResult:
@@ -810,8 +813,34 @@ class BrowserScreen(Screen):
         def got(name: str | None) -> None:
             if name and name.strip() and name.strip() != e.name:
                 dst = pane.backend.join(pane.backend.parent(e.path), name.strip())
-                self._run(pane, lambda b: b.rename(e.path, dst), f"Renamed to {name.strip()}", select=dst)
+                def rename(b) -> None:
+                    b.rename(e.path, dst)
+                    self.history.push(pane, [(e.path, dst)])
+                self._run(pane, rename, f"Renamed to {name.strip()}", select=dst)
         self.app.push_screen(PromptScreen("Rename", e.name), got)
+
+    def action_undo(self) -> None:
+        last = self.history.pop()
+        if last is None:
+            self.notify("Nothing to undo")
+            return
+
+        pane = last.owner
+
+        def work() -> None:
+            try:
+                with pane.lock:
+                    count, failed = undo.undo(pane.backend, last.pairs)
+            except Exception as e:  # noqa: BLE001
+                self.history.push(pane, last.pairs)          # try again later
+                self.app.call_from_thread(self.app.notify, friendly(e), severity="error")
+                return
+            if failed:
+                self.app.call_from_thread(self.app.notify, "; ".join(failed), severity="error")
+            if count:
+                self.app.call_from_thread(self.app.notify, "Rename undone")
+            self.app.call_from_thread(pane.load, pane.path)
+        self.app.run_worker(work, thread=True)
 
     def action_delete(self) -> None:
         pane = self.active

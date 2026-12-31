@@ -79,6 +79,36 @@ def test_tui_browse_copy_mkdir_delete(tmp_path):
         asyncio.run(go())
 
 
+def test_tui_rename_and_undo(tmp_path):
+    srv_root = tmp_path / "srv"
+    srv_root.mkdir()
+    (srv_root / "a.txt").write_text("a")
+
+    with FTPTestServer(srv_root) as srv:
+        site = Site(name="ftp", protocol="ftp", host="127.0.0.1", port=srv.port, username=USER, password=PASSWORD)
+        store = open_or_create(vault_path(), "master", create=True)
+        store.upsert(site)
+
+        async def go():
+            app = T.BlamixFilesTUI(store)
+            async with app.run_test(size=(150, 40)) as pilot:
+                await until(lambda: isinstance(app.screen, T.SitesScreen) and app.screen.query_one(T.DataTable).row_count == 1)
+                await pilot.press("enter")
+                await until(lambda: isinstance(app.screen, T.BrowserScreen) and "/a.txt" in app.screen.remote.entries)
+                scr = app.screen
+                scr.remote.query_one(T.DataTable).focus()
+                await pilot.press("down", "f2")
+                await until(lambda: isinstance(app.screen, T.PromptScreen))
+                app.screen.query_one(T.Input).value = "b.txt"
+                await pilot.press("enter")
+                await until(lambda: (srv_root / "b.txt").exists() and len(scr.history) == 1)
+                await until(lambda: "/b.txt" in scr.remote.entries)
+                await pilot.press("ctrl+z")
+                await until(lambda: (srv_root / "a.txt").exists() and not (srv_root / "b.txt").exists())
+
+        asyncio.run(go())
+
+
 def test_tui_unlock_wrong_then_right(tmp_path, monkeypatch):
     open_or_create(vault_path(), "master", create=True).upsert(Site(name="x", protocol="ftp", host="h"))
     monkeypatch.delenv("BLAMIXFILES_VAULT_PASSWORD", raising=False)

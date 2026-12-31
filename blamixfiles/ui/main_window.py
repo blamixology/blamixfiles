@@ -61,6 +61,7 @@ class SiteTab(QWidget):
             self.remote.title.setText(f"{site.label}  ·  PRODUCTION")
             self.remote.title.setObjectName("Prod")
         self.local.other, self.remote.other = self.remote, self.local
+        self.remote.history = self.local.history      # Ctrl+Z undoes the last rename on either side
 
         mid = QWidget()
         ml = QVBoxLayout(mid)

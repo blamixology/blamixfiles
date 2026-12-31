@@ -4,17 +4,20 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import threading
 import time
 
-from PySide6.QtCore import QMimeData, Qt, QUrl, Signal
+from PySide6.QtCore import QFile, QMimeData, Qt, QUrl, Signal
 from PySide6.QtGui import QColor, QDrag, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDialog, QHBoxLayout, QHeaderView,
                                QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox, QSplitter,
                                QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from ..core.backends import STORAGE_CLASSES
-from ..core.vfs import Cancelled, Entry
+from ..core import undo
+from ..core.undo import History
+from ..core.vfs import BackendError, Cancelled, Entry
 from .bridge import on_ui
 from . import share as share_ui
 from .fmt import human_size, human_time
@@ -158,6 +161,17 @@ class FileTree(QTreeWidget):
         self.dropped.emit(payload, target)
 
 
+TRASH = "Recycle Bin" if sys.platform == "win32" else "Trash"
+
+
+def move_to_trash(path: str) -> None:
+    """Into this computer's Recycle Bin / Trash. Never falls back to deleting for good."""
+    result = QFile.moveToTrash(path)
+    if not (result[0] if isinstance(result, tuple) else result):
+        raise BackendError(f"Couldn't move it to the {TRASH} (some drives have none). "
+                           "Shift+Delete deletes it for good.")
+
+
 class FilePane(QWidget):
     transfer = Signal(object, object, str)     # entries (list[Entry]), source pane, target dir on the other side
     upload_paths = Signal(object, str)         # local paths from the OS, target dir here
@@ -172,6 +186,7 @@ class FilePane(QWidget):
         self.entries: list[Entry] = []
         self.other: FilePane | None = None
         self._pending_select: str = ""
+        self.history = History()               # renames to undo; a tab shares one between its two lists
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
@@ -246,6 +261,8 @@ class FilePane(QWidget):
 
         for key, fn in ((Qt.Key_Backspace, self.go_up), (Qt.Key_F5, self.refresh),
                         (Qt.Key_Delete, self.delete_selected), (Qt.Key_F2, self.rename_selected),
+                        (QKeySequence("Shift+Delete"), lambda: self.delete_selected(permanent=True)),
+                        (QKeySequence("Ctrl+Z"), self.undo_rename),
                         (Qt.Key_F4, self._edit_selected),
                         (QKeySequence("Shift+F4"), self._edit_external_selected),
                         (QKeySequence("Ctrl+Shift+F"), self.search)):
@@ -450,9 +467,36 @@ class FilePane(QWidget):
         if not (ok and name and name != e.name) or self.session.backend is None:
             return
         dst = self.session.backend.join(self.session.backend.parent(e.path), name)
-        self.session.run(lambda b: b.rename(e.path, dst), lambda _: self.open_dir(self.path, name), self._error)
 
-    def delete_selected(self) -> None:
+        def done(_result) -> None:
+            self.history.push(self, [(e.path, dst)])
+            self.open_dir(self.path, name)
+        self.session.run(lambda b: b.rename(e.path, dst), done, self._error)
+
+    def undo_rename(self) -> None:
+        """Ctrl+Z: give the last renamed or moved files their old names back, whichever side they're on."""
+        last = self.history.pop()
+        if last is None:
+            self.message.emit("Nothing to undo", False)
+            return
+        pane = last.owner
+
+        def done(result) -> None:
+            count, failed = result
+            pane.refresh()
+            if failed:
+                QMessageBox.warning(pane, "Undo rename", "Some names couldn't be put back:\n\n"
+                                    + "\n".join(failed[:12]))
+            if count:
+                names = pane.session.backend.basename(last.pairs[0][0]) if count == 1 else f"{count} items"
+                pane.message.emit(f"Rename undone: {names}", False)
+
+        def error(msg: str) -> None:
+            self.history.push(pane, last.pairs)          # nothing was said to be done: try again later
+            pane._error(msg)
+        pane.session.run(lambda b: undo.undo(b, last.pairs), done, error)
+
+    def delete_selected(self, permanent: bool = False) -> None:
         sel = self.selected()
         if not sel:
             return
@@ -460,7 +504,9 @@ class FilePane(QWidget):
             self.message.emit("A delete is still running in this list.", True)
             return
         what = sel[0].name if len(sel) == 1 else f"{len(sel)} items"
-        if QMessageBox.question(self, "Delete", f"Delete {what}? This can't be undone.") != QMessageBox.Yes:
+        trash = self.session.is_local and not permanent
+        ask = f"Move {what} to the {TRASH}?" if trash else f"Delete {what}? This can't be undone."
+        if QMessageBox.question(self, "Delete", ask) != QMessageBox.Yes:
             return
         if not self._confirm_prod(f"Really delete {what} on the server"):
             return
@@ -470,7 +516,8 @@ class FilePane(QWidget):
         for it in self._items_for(sel):                       # waiting rows: greyed out, marked
             it.setForeground(0, QColor(C["faint"]))
             it.setText(4, "deleting…")
-        self._delete_bar(True, f"Deleting {what} …")
+        doing = f"Moving to the {TRASH}: {what}" if trash else f"Deleting {what}"
+        self._delete_bar(True, f"{doing} …")
 
         def tick(path: str) -> None:                          # worker thread: after each removed item
             if stop.is_set():
@@ -481,7 +528,7 @@ class FilePane(QWidget):
             if now - state["shown"] > 0.15:                   # (at most ~7 screen updates a second)
                 state["shown"] = now
                 n, cur = state["count"], path
-                on_ui(lambda: self._delete_bar(True, f"Deleting {what} …  {n} removed  ·  {cur}"))
+                on_ui(lambda: self._delete_bar(True, f"{doing} …  {n} removed  ·  {cur}"))
 
         def rm(b):
             from ..core.errors import friendly
@@ -490,7 +537,10 @@ class FilePane(QWidget):
                 if stop.is_set():
                     break
                 try:
-                    if e.is_dir and not e.is_link:
+                    if trash:
+                        move_to_trash(e.path)
+                        tick(e.path)
+                    elif e.is_dir and not e.is_link:
                         b.remove_tree(e.path, tick)
                     else:
                         b.remove(e.path)
@@ -517,7 +567,8 @@ class FilePane(QWidget):
                 self.message.emit(f"Delete stopped: {n} item(s) removed, the rest is still there", True)
                 return
             if not failed:
-                self.message.emit(f"Deleted {what}" + (f" ({n} items)" if n > len(sel) else ""), False)
+                self.message.emit(f"Moved {what} to the {TRASH}" if trash else
+                                  f"Deleted {what}" + (f" ({n} items)" if n > len(sel) else ""), False)
                 return
             lines = "\n".join(f"• {name}: {why}" for name, why in failed[:15])
             more = f"\n… and {len(failed) - 15} more" if len(failed) > 15 else ""
@@ -770,8 +821,15 @@ class FilePane(QWidget):
             if remote:
                 m.addAction(icon("server"), "Copy to another server…", lambda: self.copy_to_server(sel))
             m.addSeparator()
-            m.addAction(icon("trash", C["danger"]), "Delete", self.delete_selected)
+            if self.session.is_local:
+                m.addAction(icon("trash"), f"Move to {TRASH}", lambda: self.delete_selected())
+                m.addAction(icon("trash", C["danger"]), "Delete permanently (Shift+Del)",
+                            lambda: self.delete_selected(permanent=True))
+            else:
+                m.addAction(icon("trash", C["danger"]), "Delete", lambda: self.delete_selected())
             m.addSeparator()
+        if len(self.history):
+            m.addAction(icon("retry"), "Undo rename (Ctrl+Z)", self.undo_rename)
         m.addAction(icon("search"), "Search here… (Ctrl+Shift+F)", self.search)
         m.addAction(icon("file"), "New file…", self.new_file)
         m.addAction(icon("folder-plus"), "New folder", self.new_folder)

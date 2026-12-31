@@ -665,6 +665,102 @@ def test_site_dialog_azure_and_google_storage_fields(app):
     assert dlg.result() and (dlg.site.protocol, dlg.site.host, dlg.site.s3_storage_class) == ("azure", "", "COOL")
 
 
+def test_delete_goes_to_the_trash_and_renames_can_be_undone(app, window, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QInputDialog, QMessageBox
+
+    import blamixfiles.ui.file_pane as FP
+    asked = []
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: asked.append(a[2]) or QMessageBox.Yes))
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+
+    class FakeTrash:                              # the real one would fill this computer's Recycle Bin
+        @staticmethod
+        def moveToTrash(path):
+            if path.endswith("stuck.txt"):
+                return False, ""
+            os.replace(path, bin_ / os.path.basename(path))
+            return True, str(bin_ / os.path.basename(path))
+    monkeypatch.setattr(FP, "QFile", FakeTrash)
+
+    local, root = tmp_path / "L", tmp_path / "srv"
+    local.mkdir()
+    root.mkdir()
+    for name in ("keep.txt", "old.txt", "gone.txt", "stuck.txt"):
+        (local / name).write_text(name)
+    (root / "page.html").write_text("page")
+    with SFTPTestServer(root) as srv:
+        site = Site(name="web", protocol="sftp", host="127.0.0.1", port=srv.port, username=USER,
+                    password=PASSWORD, local_dir=str(local))
+        window.store.upsert(site)
+        window.open_site(window.store.sites[site.id])
+        tab = window.site_tabs()[0]
+        left, right = tab.local, tab.remote
+        assert wait(app, lambda: left.path == str(local) and len(left.entries) == 4 and len(right.entries) == 1)
+
+        def pick(pane, *names):
+            pane.tree.clearSelection()
+            for i in range(pane.tree.topLevelItemCount()):
+                it = pane.tree.topLevelItem(i)
+                if getattr(it, "entry", None) is not None and it.entry.name in names:
+                    it.setSelected(True)
+
+        def rename(pane, old, new):
+            pick(pane, old)
+            monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: (new, True)))
+            pane.rename_selected()
+            assert wait(app, lambda: new in {e.name for e in pane.entries})
+
+        # delete on this computer: into the trash; Shift+Delete: gone for good
+        pick(left, "gone.txt")
+        left.delete_selected()
+        assert wait(app, lambda: (bin_ / "gone.txt").exists() and left._deleting is None)
+        assert "gone.txt" not in os.listdir(local) and FP.TRASH in asked[-1]
+        pick(left, "keep.txt")
+        left.delete_selected(permanent=True)
+        assert wait(app, lambda: not (local / "keep.txt").exists() and left._deleting is None)
+        assert not (bin_ / "keep.txt").exists() and "can't be undone" in asked[-1]
+
+        # a file the trash won't take is kept
+        warned = []
+        monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: warned.append(a[2])))
+        pick(left, "stuck.txt")
+        left.delete_selected()
+        assert wait(app, lambda: warned)
+        assert (local / "stuck.txt").exists() and "Shift+Delete" in warned[-1]
+
+        # Ctrl+Z undoes the last rename, whichever side it was on
+        rename(left, "old.txt", "new.txt")
+        rename(right, "page.html", "index.html")
+        assert right.history is left.history and len(left.history) == 2
+        left.undo_rename()
+        assert wait(app, lambda: (root / "page.html").exists() and not (root / "index.html").exists())
+        right.undo_rename()
+        assert wait(app, lambda: "old.txt" in {e.name for e in left.entries})
+        assert not (local / "new.txt").exists()
+
+        # never over a file that has taken the old name meanwhile
+        rename(left, "old.txt", "new.txt")
+        (local / "old.txt").write_text("someone else")
+        warned.clear()
+        left.undo_rename()
+        assert wait(app, lambda: warned)
+        assert (local / "old.txt").read_text() == "someone else" and (local / "new.txt").read_text() == "old.txt"
+
+        # bulk rename is one step
+        from blamixfiles.ui.tools import RenameDialog
+        left.refresh()
+        assert wait(app, lambda: {"old.txt", "new.txt"} <= {e.name for e in left.entries})
+        dlg = RenameDialog(left, [e for e in left.entries if e.name in ("old.txt", "new.txt")], window)
+        dlg.find.setText("e")
+        dlg.repl.setText("3")
+        dlg.update_preview()
+        dlg.apply()
+        assert wait(app, lambda: len(left.history) == 1 and (local / "n3w.txt").exists())
+        left.undo_rename()
+        assert wait(app, lambda: (local / "old.txt").exists() and (local / "new.txt").exists())
+
+
 def test_markdown_files_show_text_side_by_side_or_preview(app, tmp_path):
     from blamixfiles.core.vfs import Entry
     from blamixfiles.ui.editor import EditorTab, is_markdown

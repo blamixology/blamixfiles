@@ -18,6 +18,7 @@
 - SOCKS5 and HTTP proxy per site, or the system setting (all protocols except SMB)
 - Import from `~/.ssh/config` (ProxyJump as jump hosts) and PuTTY; SSH host names work in quick connect and the CLI
 - Share links (S3, Dropbox, Google Drive, OneDrive, Nextcloud); S3 storage class and object versions
+- Delete on this computer goes to the Recycle Bin / Trash (Shift+Delete is permanent); Ctrl+Z undoes renames, moves and bulk renames, on either side and in the terminal UI
 - Azure Blob Storage (account key or SAS token; access tiers, share links, versions) and Google Cloud Storage (HMAC keys)
 
 ## 1.2.0 - 2026-10-09
