@@ -244,10 +244,39 @@ blamixfiles import ssh                                          # ~/.ssh/config
 blamixfiles ls web:/var/www                                     # "web" = a Host in ~/.ssh/config
 blamixfiles share myS3:/bucket/report.pdf --expires 2d          # prints a link anyone can open
 blamixfiles versions myS3:/bucket/report.pdf                    # then --restore ID, or --get ID folder
+blamixfiles cp   web:/var/www nas:/backups                      # server to server, into that folder
+blamixfiles cat  web:/var/log/app.log                           # a file to standard output
+blamixfiles chmod 644 web:/var/www/index.html
 ```
 
 Saved sites come from the vault (`BLAMIXFILES_VAULT_PASSWORD`, the OS keychain if you enabled it in the app, or a prompt).
 Exit codes: `0` ok, `1` some transfers failed, `2` connection/login problem, `3` usage error.
+
+### `--json`
+
+Every command except `cat`, `watch` and `tui` takes `--json` and then prints one JSON document on standard
+output; errors stay plain text on standard error, with the same exit codes. Sizes are bytes, times Unix seconds.
+
+| Command | Document |
+|---|---|
+| `sites` | `[{name, group, address}]` |
+| `ls` | `[{name, dir, size, mtime, perms, storage?}]` |
+| `find` | `[{path, dir, size, mtime}]` |
+| `du` | `{bytes, files, folders, unreadable, free?, total?}` |
+| `get`, `put`, `cp` | `{result: {done, skipped, bytes, failed: [{path, error}]}}` |
+| `sync` | `{summary, actions: [{action, path, dir, reason, bytes}]}`, plus `result`, `deleted`, `delete_errors`, `deletes_skipped`, `hooks?` when it runs |
+| `sync --undo` | `{restored, kept, errors}` |
+| `log` | `[{time, status, direction, site, source, destination, bytes, seconds, error}]` |
+| `profiles` | `[{name, local, site, remote, direction, mirror}]` |
+| `mkdir` / `rm` / `mv` | `{created}` / `{deleted}` / `{from, to}` |
+| `chmod` | `{path, mode}` |
+| `share` | `{url, expires_seconds}` |
+| `versions` | `[{id, mtime, size, latest, deleted}]`; `--deleted`: `[{path, mtime}]`; `--restore`: `{restored, version}`; `--get`: `{saved, version}` |
+| `deploy` | `{release, previous, warnings}`; `--save`: `{saved}` |
+| `schedule` | `--list`: `[{profile, schedule}]`; set: `{profile, schedule}`; `--off`: `{profile, removed}` |
+| `import` | `{source, added, already, notes}` |
+| `keygen` / `copy-id` | `{path, public_path, public_key}` / `{key, site, added}` |
+| `login` / `diagnostics` | `{site, signed_in}` / `{report}` |
 
 ## Cloud drives (Google Drive, Dropbox, OneDrive)
 

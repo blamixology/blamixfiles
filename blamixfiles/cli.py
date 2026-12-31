@@ -6,12 +6,18 @@
   blamixfiles put  ./local-file-or-folder  <site>:/remote/folder   [--limit 512]
   blamixfiles sync   ./dist mysite:/var/www --mirror --dry-run
   blamixfiles sync   "Deploy web"            (a profile saved in the app)
+  blamixfiles cp     <site>:/path <other-site>:/folder      (server to server)
+  blamixfiles cat    <site>:/path/file
+  blamixfiles chmod  644 <site>:/path/file
   blamixfiles profiles
   blamixfiles import filezilla|winscp|blamixshell [file]
 
 Saved sites come from the encrypted vault: the master password is read from
 BLAMIXFILES_VAULT_PASSWORD or asked for. Exit codes: 0 ok, 1 some transfers failed,
 2 connection/login problem, 3 usage error.
+
+With --json a command prints one JSON document on stdout (the shapes are listed in the README);
+errors stay plain text on stderr. Not for `cat` (the output is the file), `watch` and `tui`.
 """
 from __future__ import annotations
 
@@ -96,7 +102,8 @@ def resolve(target: str) -> tuple[Site, str]:
 def _yes(question: str) -> bool:
     if not sys.stdin.isatty():
         return False
-    return input(question + " [y/N] ").strip().lower() in ("y", "yes")
+    print(question + " [y/N] ", end="", file=sys.stderr, flush=True)      # stdout stays clean for --json
+    return input().strip().lower() in ("y", "yes")
 
 
 def connect(site: Site):
@@ -134,6 +141,14 @@ def cmd_tui(a) -> int:
         raise UsageError("The terminal UI needs Textual: pip install \"blamixfiles[tui]\"") from None
     BlamixFilesTUI().run()
     return 0
+
+
+def _say(a, doc, text: str = "") -> None:
+    """The result of a command: the JSON document with --json, else the text (if any)."""
+    if a.json:
+        print(json.dumps(doc, indent=2))
+    elif text:
+        print(text)
 
 
 def _human(n: float) -> str:
@@ -201,8 +216,8 @@ def cmd_keygen(a) -> int:
         line = K.generate(path, pw, a.comment or "")
     except K.KeyError_ as e:
         raise UsageError(str(e)) from None
-    print(f"Created {path} and {path}.pub")
-    print(line)
+    _say(a, {"path": path, "public_path": path + ".pub", "public_key": line},
+         f"Created {path} and {path}.pub\n{line}")
     return 0
 
 
@@ -223,7 +238,8 @@ def cmd_copy_id(a) -> int:
         raise UsageError(str(e)) from None
     finally:
         b.close()
-    print(f"{'Added' if added else 'Already there:'} {pub} → {site.label}:~/.ssh/authorized_keys")
+    _say(a, {"key": pub, "site": site.label, "added": bool(added)},
+         f"{'Added' if added else 'Already there:'} {pub} → {site.label}:~/.ssh/authorized_keys")
     return 0
 
 
@@ -233,6 +249,9 @@ def cmd_schedule(a) -> int:
         raise UsageError("No scheduler found (schtasks on Windows, crontab elsewhere)")
     if a.list or not a.profile:
         rows = SC.listing()
+        if a.json:
+            _say(a, [{"profile": name, "schedule": what} for name, what in sorted(rows.items())])
+            return 0
         for name, what in sorted(rows.items()):
             print(f"{name:30} {what}")
         if not rows:
@@ -241,7 +260,8 @@ def cmd_schedule(a) -> int:
     if store().find_profile(a.profile) is None:
         raise UsageError(f"No sync profile named '{a.profile}' (see: blamixfiles profiles)")
     if a.off:
-        print("Removed." if SC.remove(a.profile) else "It wasn't scheduled.")
+        removed = SC.remove(a.profile)
+        _say(a, {"profile": a.profile, "removed": bool(removed)}, "Removed." if removed else "It wasn't scheduled.")
         return 0
     try:
         when = SC.When.parse(a.daily or "", a.every or "")
@@ -251,7 +271,8 @@ def cmd_schedule(a) -> int:
         print("Note: a scheduled sync opens the vault with the password saved in the OS keychain. Switch on "
               "File > Unlock with … in the app (or it will fail to start).", file=sys.stderr)
     SC.install(a.profile, when)
-    print(f"'{a.profile}' will sync {when.describe()}. Results: blamixfiles log")
+    _say(a, {"profile": a.profile, "schedule": when.describe()},
+         f"'{a.profile}' will sync {when.describe()}. Results: blamixfiles log")
     return 0
 
 
@@ -273,14 +294,18 @@ def cmd_login(a) -> int:
         raise UsageError(str(e)) from None
     site.oauth_token = _json.dumps(token)
     store().save()
-    print(f"Signed in. {site.label} is ready.")
+    _say(a, {"site": site.label, "signed_in": True}, f"Signed in. {site.label} is ready.")
     return 0
 
 
 def cmd_diagnostics(a) -> int:
     from . import diagnostics
     from .settings import Settings
-    print(diagnostics.report(Settings().data), end="")
+    report = diagnostics.report(Settings().data)
+    if a.json:
+        _say(a, {"report": report})
+    else:
+        print(report, end="")
     return 0
 
 
@@ -304,6 +329,7 @@ def cmd_mkdir(a) -> int:
         b.makedirs(path)
     finally:
         b.close()
+    _say(a, {"created": path})
     return 0
 
 
@@ -329,6 +355,7 @@ def cmd_rm(a) -> int:
             b.remove(path)
     finally:
         b.close()
+    _say(a, {"deleted": path})
     return 0
 
 
@@ -349,6 +376,7 @@ def cmd_mv(a) -> int:
         b.rename(src, dst)
     finally:
         b.close()
+    _say(a, {"from": src, "to": dst})
     return 0
 
 
@@ -393,7 +421,7 @@ def cmd_share(a) -> int:
     finally:
         b.close()
     print("Anyone who has this link can read the file.", file=sys.stderr)
-    print(url)
+    _say(a, {"url": url, "expires_seconds": int(a.expires)}, url)
     return 0
 
 
@@ -406,17 +434,24 @@ def cmd_versions(a) -> int:
             raise UsageError(f"{site.label} doesn't keep file versions")
         path = path or b.home()
         if a.deleted:
-            for e in b.deleted_files(path):
+            gone = b.deleted_files(path)
+            if a.json:
+                _say(a, [{"path": e.path, "mtime": e.mtime} for e in gone])
+                return 0
+            for e in gone:
                 print(f"{time.strftime('%Y-%m-%d %H:%M', time.localtime(e.mtime))}  {e.path}")
         elif a.restore:
             b.restore_version(path, a.restore)
-            print(f"Restored {path}")
+            _say(a, {"restored": path, "version": a.restore}, f"Restored {path}")
         elif a.get:
             version, dest = a.get
             if os.path.isdir(dest):
                 dest = os.path.join(dest, b.basename(path))
             save_version(b, path, version, dest)
-            print(f"Saved to {dest}")
+            _say(a, {"saved": dest, "version": version}, f"Saved to {dest}")
+        elif a.json:
+            _say(a, [{"id": v.id, "mtime": v.mtime, "size": v.size, "latest": v.latest, "deleted": v.deleted}
+                     for v in b.versions(path)])
         else:
             for v in b.versions(path):
                 print(f"{time.strftime('%Y-%m-%d %H:%M', time.localtime(v.mtime))}  "
@@ -537,6 +572,69 @@ def cmd_put(a) -> int:
                 links=a.links or "follow")
 
 
+def _same_server(a: Site, b: Site) -> bool:
+    return (a.protocol, a.host.lower(), a.effective_port, a.username) == (
+        b.protocol, b.host.lower(), b.effective_port, b.username)
+
+
+def cmd_cp(a) -> int:
+    site, path = resolve(a.source)
+    dst_site, dst_dir = resolve(a.dest)
+    if not path or not path.rstrip("/"):
+        raise UsageError("Give the file or folder to copy, e.g. mysite:/var/www/a.txt")
+    if _same_server(site, dst_site):
+        dst_site = site                   # lets the server copy by itself, and guards "into itself"
+    b = connect(site)                     # settle host key / password questions before the workers start
+    try:
+        entry = b.stat(path)
+    finally:
+        b.close()
+    if entry is None:
+        raise UsageError(f"Not found on the server: {path}")
+    d = connect(dst_site)
+    dst_dir = dst_dir or d.home()
+    join = d.join
+    d.close()
+    return _run(lambda eng: eng.relay(site, entry, dst_site, dst_dir, dst_join=join), a.policy, a.quiet,
+                a.limit, a.verify, a.json, wait_online=a.wait_online, links=a.links or "follow")
+
+
+def cmd_cat(a) -> int:
+    site, path = resolve(a.target)
+    b = connect(site)
+    try:
+        entry = b.stat(path) if path else None
+        if entry is None:
+            raise UsageError(f"Not found on the server: {path}")
+        if entry.is_dir:
+            raise UsageError(f"{path} is a folder")
+        sys.stdout.flush()
+        b.download(path, sys.stdout.buffer)
+        sys.stdout.buffer.flush()
+    finally:
+        b.close()
+    return 0
+
+
+def cmd_chmod(a) -> int:
+    if not (3 <= len(a.mode) <= 4 and all(c in "01234567" for c in a.mode)):
+        raise UsageError(f"'{a.mode}' isn't a permission number like 644 or 0755")
+    site, path = resolve(a.target)
+    if not path:
+        raise UsageError("Give the file or folder, e.g. mysite:/var/www/a.txt")
+    b = connect(site)
+    try:
+        if not b.caps.chmod:
+            raise UsageError(f"{site.label} can't change permissions")
+        if b.stat(path) is None:
+            raise UsageError(f"Not found on the server: {path}")
+        b.chmod(path, int(a.mode, 8))
+    finally:
+        b.close()
+    _say(a, {"path": path, "mode": a.mode})
+    return 0
+
+
 WATCH_STOP = threading.Event()      # (tests set it instead of pressing Ctrl+C)
 
 
@@ -632,6 +730,9 @@ def cmd_import(a) -> int:
         except I.ImportError_ as e:
             raise UsageError(str(e)) from None
     added = store().import_sites(sites)
+    if a.json:
+        _say(a, {"source": path, "added": added, "already": len(sites) - added, "notes": list(notes)})
+        return 0
     print(f"Imported {added} new site(s) from {path} ({len(sites) - added} already there).")
     for n in notes:
         print(f"  note: {n}")
@@ -639,6 +740,15 @@ def cmd_import(a) -> int:
 
 
 def cmd_profiles(a) -> int:
+    if a.json:
+        rows = []
+        for p in store().sync_profiles:
+            site, o = store().sites.get(p["site_id"]), p.get("options", {})
+            rows.append({"name": p["name"], "local": p["local_dir"], "site": site.label if site else None,
+                         "remote": p["remote_dir"], "direction": o.get("direction", "upload"),
+                         "mirror": bool(o.get("mirror"))})
+        _say(a, rows)
+        return 0
     for p in store().sync_profiles:
         site = store().sites.get(p["site_id"])
         o = p.get("options", {})
@@ -812,7 +922,7 @@ def cmd_deploy(a) -> int:
             raise UsageError("Save this connection as a site first (a deploy belongs to a saved site)")
         prof.name = a.save
         store().save_deploy(prof.to_dict())
-        print(f"Saved. Run it with: blamixfiles deploy \"{prof.name}\"")
+        _say(a, {"saved": prof.name}, f"Saved. Run it with: blamixfiles deploy \"{prof.name}\"")
         return 0
     if site.production and not a.yes:
         if not sys.stdin.isatty():
@@ -820,7 +930,7 @@ def cmd_deploy(a) -> int:
         if not _yes(f"{site.label} is marked as production. "
                     f"{'Roll back' if a.rollback else 'Deploy to'} {prof.remote_dir}?"):
             return 1
-    log = (lambda s: None) if a.quiet else (lambda s: print(s, flush=True))
+    log = (lambda s: None) if a.quiet or a.json else (lambda s: print(s, flush=True))
     b = connect(site)
     try:
         if a.rollback:
@@ -840,13 +950,14 @@ def cmd_deploy(a) -> int:
         b.close()
     for warning in result.warnings:
         print(f"✖ {warning}", file=sys.stderr)
-    print(f"✔ {prof.remote_dir}/current is now release {result.release}"
-          + (f" (was {result.previous})" if result.previous else ""))
+    _say(a, {"release": result.release, "previous": result.previous or None, "warnings": list(result.warnings)},
+         f"✔ {prof.remote_dir}/current is now release {result.release}"
+         + (f" (was {result.previous})" if result.previous else ""))
     return 1 if any("failed" in w or "didn't run" in w for w in result.warnings) else 0
 
 
 # the sub-commands (the packaged app hands these to the command line instead of opening a window)
-COMMANDS = {"tui", "sites", "ls", "get", "put", "find", "du", "mkdir", "rm", "mv", "keygen", "copy-id", "sync",
+COMMANDS = {"cp", "cat", "chmod", "tui", "sites", "ls", "get", "put", "find", "du", "mkdir", "rm", "mv", "keygen", "copy-id", "sync",
             "schedule", "watch", "profiles", "deploy", "import", "log", "diagnostics", "login",
             "share", "versions"}
 
@@ -883,7 +994,11 @@ def _links_argument(p) -> None:
                    help="symbolic links: copy what they point to (default), leave them out, or recreate them")
 
 
-def main(argv: list[str] | None = None) -> None:
+# these have no result that could be JSON: a file's content, a running log, a full-screen program
+NO_JSON = {"cat", "watch", "tui"}
+
+
+def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="blamixfiles", description="BlamixFiles command line")
     ap.add_argument("--version", action="version", version=f"BlamixFiles {__version__}")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -1052,7 +1167,32 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("file", nargs="?", help='the file to read (default: where that app keeps it); '
                    'for winscp and putty also "registry"')
     p.set_defaults(fn=cmd_import)
-    a = ap.parse_args(argv)
+    p = sub.add_parser("cp", help="copy a file or folder from one server into a folder on another (or the same)")
+    p.add_argument("source", help="<site>:/path or a URL")
+    p.add_argument("dest", help="the folder to copy into: <site>:/folder or a URL")
+    p.add_argument("--if-exists", dest="policy", default="overwrite",
+                   choices=["overwrite", "skip", "newer", "resume"])
+    p.add_argument("--limit", type=int, default=0, metavar="KB/s")
+    p.add_argument("--verify", action="store_true", help="compare checksums after each file")
+    _wait_argument(p)
+    _links_argument(p)
+    p.add_argument("-q", "--quiet", action="store_true")
+    p.set_defaults(fn=cmd_cp)
+    p = sub.add_parser("cat", help="write a server file to standard output")
+    p.add_argument("target", help="<site>:/path or a URL")
+    p.set_defaults(fn=cmd_cat)
+    p = sub.add_parser("chmod", help="change the permissions of a file or folder on the server")
+    p.add_argument("mode", help="a number like 644 or 0755")
+    p.add_argument("target", help="<site>:/path or a URL")
+    p.set_defaults(fn=cmd_chmod)
+    for name, p in sub.choices.items():
+        if name not in NO_JSON and "--json" not in p._option_string_actions:
+            p.add_argument("--json", action="store_true", help="print the result as one JSON document")
+    return ap
+
+
+def main(argv: list[str] | None = None) -> None:
+    a = build_parser().parse_args(argv)
     try:
         code = a.fn(a)
     except UsageError as e:

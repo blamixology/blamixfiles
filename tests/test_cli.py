@@ -1,4 +1,6 @@
 import argparse
+import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -240,3 +242,120 @@ def test_wait_online_argument():
     for bad in ("soon", "5", "-1m", ""):
         with pytest.raises(argparse.ArgumentTypeError):
             cli._duration(bad)
+
+
+def _web(srv, name="web"):
+    site = Site(name=name, protocol="sftp", host="127.0.0.1", port=srv.port, username=USER, password=PASSWORD)
+    open_or_create(vault_path(), "master", create=not vault_path().exists()).upsert(site)
+    try:
+        ssh.open_client(site).close()
+    except ssh.UnknownHostKey as e:
+        ssh.trust_host_key(e.host_id, e.key)
+    return site
+
+
+def test_cli_cp_cat_chmod(tmp_path, capsys, monkeypatch):
+    one, two = tmp_path / "one", tmp_path / "two"
+    (one / "www" / "css").mkdir(parents=True)
+    (two / "backup").mkdir(parents=True)
+    (one / "www" / "a.bin").write_bytes(b"\x00\x01binary\n")
+    (one / "www" / "css" / "s.css").write_text("body{}")
+    monkeypatch.setenv("BLAMIXFILES_VAULT_PASSWORD", "master")
+    with SFTPTestServer(one) as first, SFTPTestServer(two) as second:
+        _web(first)
+        _web(second, "nas")
+        code, out, err = run(capsys, "cp", "web:/www", "nas:/backup", "--json")
+        assert code == 0, err
+        assert json.loads(out)["result"]["done"] == 2
+        assert (two / "backup" / "www" / "css" / "s.css").read_text() == "body{}"
+        assert run(capsys, "cp", "web:/www/a.bin", "web:/www/css")[0] == 0          # within one server
+        assert (one / "www" / "css" / "a.bin").exists()
+        url = f"sftp://{USER}:{PASSWORD}@127.0.0.1:{first.port}"                  # same server, other name
+        code, out, _ = run(capsys, "cp", "web:/www", url + "/www/css", "--json")
+        assert code == 1 and "into itself" in json.loads(out)["result"]["failed"][0]["error"]
+        assert run(capsys, "cp", "web:/nope", "nas:/backup")[0] == 3
+
+        code, out, _ = run(capsys, "cat", "web:/www/css/s.css")
+        assert (code, out) == (0, "body{}")
+        assert run(capsys, "cat", "web:/www")[0] == 3
+        code, out, _ = run(capsys, "chmod", "600", "web:/www/a.bin", "--json")
+        assert code == 0 and json.loads(out) == {"path": "/www/a.bin", "mode": "600"}
+        assert run(capsys, "chmod", "rw", "web:/www/a.bin")[0] == 3
+
+
+def test_cli_every_command_prints_json(tmp_path, capsys, monkeypatch):
+    from blamixfiles.core import deploy, keys, oauth, schedule
+    from blamixfiles.core.vfs import Version
+
+    root, local = tmp_path / "srv", tmp_path / "local"
+    (root / "www").mkdir(parents=True)
+    (root / "www" / "a.txt").write_text("hello")
+    local.mkdir()
+    (local / "new.txt").write_text("x")
+    zilla = tmp_path / "sitemanager.xml"
+    zilla.write_text("<FileZilla3><Servers><Server><Host>h.example</Host><Protocol>1</Protocol>"
+                     "<User>u</User><Name>old</Name></Server></Servers></FileZilla3>")
+    monkeypatch.setenv("BLAMIXFILES_VAULT_PASSWORD", "master")
+    # the parts that would reach outside this computer
+    monkeypatch.setattr(schedule, "available", lambda: True)
+    monkeypatch.setattr(schedule, "listing", lambda: {"p": "daily 02:00"})
+    monkeypatch.setattr(deploy, "deploy", lambda *a, **k: deploy.Result("r2", "r1"))
+    monkeypatch.setattr(keys, "install", lambda b, line: True)
+    monkeypatch.setattr(oauth, "client_for", lambda site: ("id", ""))
+    monkeypatch.setattr(oauth, "token_proxy", lambda site: "")
+    monkeypatch.setattr(oauth, "authorize", lambda *a, **k: {"refresh_token": "t"})
+    used = set()
+
+    def ok(*args, codes=(0,)):
+        code, out, err = run(capsys, *args, "--json")
+        assert code in codes, f"{args}: {err}"
+        used.add(args[0])
+        return json.loads(out)
+
+    with SFTPTestServer(root) as srv:
+        _web(srv)
+        open_or_create(vault_path(), "master", create=False).upsert(Site(name="drive", protocol="gdrive"))
+        assert ok("sites")[0]["name"]
+        assert ok("ls", "web:/www")[0]["name"] == "a.txt"
+        ok("get", "web:/www/a.txt", str(tmp_path / "dl"))
+        ok("put", str(local / "new.txt"), "web:/www")
+        ok("cp", "web:/www/a.txt", "web:/")
+        assert ok("find", "web:/www", "--name", "*.txt")
+        assert ok("du", "web:/www")["files"] == 2
+        assert ok("mkdir", "web:/www/d") == {"created": "/www/d"}
+        assert ok("mv", "web:/www/new.txt", "/www/d/new.txt")["to"] == "/www/d/new.txt"
+        ok("chmod", "644", "web:/www/a.txt")
+        assert ok("rm", "web:/www/d/new.txt") == {"deleted": "/www/d/new.txt"}
+        ok("sync", str(local), "web:/www/d")
+        assert ok("log")
+        assert "report" in ok("diagnostics")
+        made = ok("keygen", str(tmp_path / "key"), "--no-passphrase")
+        assert made["public_key"].startswith("ssh-ed25519")
+        assert ok("copy-id", "web", "--key", made["public_path"])["added"]
+        assert ok("deploy", str(local), "web:/www/app", "--save", "site") == {"saved": "site"}
+        assert ok("deploy", "site")["release"] == "r2"
+        assert ok("profiles") == []
+        assert ok("schedule", "--list") == [{"profile": "p", "schedule": "daily 02:00"}]
+        assert ok("import", "filezilla", str(zilla))["added"] == 1
+        assert ok("login", "drive")["signed_in"]
+
+    class Cloud:                                                        # a server with links and versions
+        caps = SimpleNamespace(extra={"share": "optional", "versions": True})
+
+        def share_link(self, path, seconds):
+            return "https://example/x"
+
+        def versions(self, path):
+            return [Version("v1", 0.0, 3, latest=True)]
+
+        def home(self):
+            return "/"
+
+        def close(self):
+            pass
+    monkeypatch.setattr(cli, "connect", lambda site: Cloud())
+    assert ok("share", "web:/a")["url"] == "https://example/x"
+    assert ok("versions", "web:/a")[0]["id"] == "v1"
+
+    every = next(a for a in cli.build_parser()._actions if isinstance(a, argparse._SubParsersAction)).choices
+    assert used == set(every) - cli.NO_JSON == cli.COMMANDS - cli.NO_JSON
