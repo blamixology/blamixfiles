@@ -3,7 +3,10 @@
 bigger ones through an upload session (pieces of 10 MB, a multiple of 320 KiB as Graph requires)."""
 from __future__ import annotations
 
+import time
 import urllib.parse
+
+import httpx
 
 from ..vfs import BackendError, Capabilities, Entry, ProgressFn
 from .cloud import CloudBackend
@@ -14,7 +17,7 @@ PIECE = 32 * 320 * 1024          # 10 MiB, a multiple of 320 KiB
 
 class OneDriveBackend(CloudBackend):
     name = "onedrive"
-    caps = Capabilities(resume=False, rename=True, chmod=False, set_mtime=True, symlinks=False,
+    caps = Capabilities(copy=True, resume=False, rename=True, chmod=False, set_mtime=True, symlinks=False,
                         atomic_replace=True)
     api_env = "BLAMIXFILES_ONEDRIVE_API"
     api_default = "https://graph.microsoft.com/v1.0"
@@ -90,6 +93,39 @@ class OneDriveBackend(CloudBackend):
 
     def set_mtime(self, path: str, mtime: float) -> None:
         self.request("PATCH", self._item(path), json={"fileSystemInfo": {"lastModifiedDateTime": self.to_iso(mtime)}})
+
+    def copy(self, src: str, dst: str, tick=None) -> None:
+        """Graph copies in the background: it answers with an address to ask how far it is."""
+        folder = self.request("GET", self._item(self.parent(dst))).json()
+        ref = {"id": folder["id"]}
+        drive = (folder.get("parentReference") or {}).get("driveId")
+        if drive:
+            ref["driveId"] = drive
+        r = self.request("POST", self._item(src) + "/copy", json={"parentReference": ref, "name": self.basename(dst)})
+        url = r.headers.get("Location")
+        if not url:
+            raise BackendError("OneDrive didn't say how to follow the copy")
+        delay = 0.2
+        while True:
+            if tick:
+                tick()
+            try:
+                # pre-authorised like upload URLs; "303 See Other" means finished
+                r = self.http.get(url, follow_redirects=False)
+            except httpx.TransportError as e:
+                raise ConnectionError(str(e)) from None
+            if r.status_code == 303:
+                return
+            if r.status_code not in (200, 202):
+                raise self.error(r)
+            state = r.json()
+            if state.get("status") == "completed":
+                return
+            if state.get("status") == "failed":
+                err = state.get("error") or {}
+                raise BackendError(f"OneDrive: the copy failed ({err.get('code') or err.get('message') or '?'})")
+            time.sleep(delay)
+            delay = min(2.0, delay * 1.5)
 
     # ---- data
     def download(self, path: str, fp, offset: int = 0, progress: ProgressFn | None = None) -> None:

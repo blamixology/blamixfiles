@@ -1235,6 +1235,9 @@ class MainWindow(QMainWindow):
                 self._refresh_dirs.add((id(t.remote), t.remote_session.backend.parent(job.dst)))
             elif job.kind == "download":
                 self._refresh_dirs.add((id(t.local), os.path.dirname(job.dst)))
+            elif (job.kind == "relay" and t.remote_session.site.id == job.dst_site.id
+                  and t.remote_session.backend):
+                self._refresh_dirs.add((id(t.remote), t.remote_session.backend.parent(job.dst)))
         self._refresh_timer.start()
 
     def _refresh_targets(self) -> None:

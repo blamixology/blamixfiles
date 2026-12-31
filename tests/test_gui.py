@@ -574,6 +574,12 @@ def test_tools_search_size_rename_compare_relay(app, tmp_path, monkeypatch):
             tab.remote.copy_to_server([remote_notes])
             assert wait(app, lambda: (srv_root / "pics" / "notes.txt").exists() and not win.engine.pending(), 20)
 
+            # duplicate, here over FTP (no server-side copy: through this computer)
+            tab.remote.duplicate([remote_notes])
+            tab.remote.duplicate([remote_notes])
+            assert wait(app, lambda: not win.engine.pending(), 20)
+            assert (srv_root / "notes copy.txt").read_text() == "one\ntwo\n"
+
             # bulk rename in /pics
             tab.remote.open_dir("/pics")
             assert wait(app, lambda: tab.remote.path == "/pics" and len(tab.remote.entries) == 4)

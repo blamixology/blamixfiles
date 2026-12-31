@@ -5,6 +5,8 @@ import datetime
 import os
 import posixpath
 import shutil
+import shlex
+import time
 import socket
 import threading
 from pathlib import Path
@@ -198,7 +200,9 @@ class _StubSFTP(SFTPServerInterface):
 class _SSHIface(paramiko.ServerInterface):
     """Password login, sessions (SFTP) and direct-tcpip (so it can act as a jump host)."""
 
-    def __init__(self):
+    def __init__(self, root: str = "", links: dict | None = None):
+        self.root = root                  # set = the account may run `cp -p` (and nothing else)
+        self.commands: list[str] = []
         self.direct: dict[int, socket.socket] = {}
         self.forwarded: list[tuple[str, int]] = []
 
@@ -219,6 +223,24 @@ class _SSHIface(paramiko.ServerInterface):
         ok = username == USER and password == PASSWORD
         return paramiko.AUTH_SUCCESSFUL if ok else paramiko.AUTH_FAILED
 
+    def check_channel_exec_request(self, channel, command):
+        args = shlex.split(command.decode("utf-8"))
+        if not self.root or args[:3] != ["cp", "-p", "--"] or len(args) != 5:
+            return False
+        self.commands.append(command.decode("utf-8"))
+        src, dst = (os.path.join(self.root, *a.split("/")) for a in args[3:])
+
+        def run():
+            time.sleep(0.02)              # let the "exec accepted" reply go out first
+            try:
+                shutil.copy2(src, dst)
+                channel.send_exit_status(0)
+            except OSError:
+                channel.send_exit_status(1)
+            channel.close()
+        threading.Thread(target=run, daemon=True).start()
+        return True
+
     def check_channel_request(self, kind, chanid):
         return paramiko.OPEN_SUCCEEDED if kind == "session" else paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED
 
@@ -228,8 +250,9 @@ class SFTPTestServer:
 
     __test__ = False
 
-    def __init__(self, root: Path, port: int = 0):
+    def __init__(self, root: Path, port: int = 0, shell: bool = False):
         self.root = str(root)
+        self.shell = shell
         self._sock = socket.create_server(("127.0.0.1", port))
         self.port = self._sock.getsockname()[1]
         self._transports: list[paramiko.Transport] = []
@@ -264,7 +287,7 @@ class SFTPTestServer:
             t = paramiko.Transport(conn)
             t.add_server_key(host_key())
             t.set_subsystem_handler("sftp", SFTPServer, Stub)
-            iface = _SSHIface()
+            iface = _SSHIface(root if self.shell else "")
             self.ifaces.append(iface)
             try:
                 t.start_server(server=iface)

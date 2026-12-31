@@ -113,3 +113,4 @@ Mirror sync deletes only after all transfers succeeded (nothing is deleted if on
 When the connection is lost the queue waits for the server (1 hour by default, `--wait-online` on the command line) instead of failing after three tries.
 Large queues are much faster (20,000 small files over SFTP: 3.4x in the benchmark). Fixed: uploading over a symlink on SFTP replaced the link instead of writing through it.
 Symbolic links can be followed, skipped or recreated (transfers, sync profiles, `--links`); a folder link that loops no longer uploads forever.
+Copying within one server is done by the server (SFTP/SCP, S3, WebDAV, Google Drive, Dropbox, OneDrive); new *Duplicate* in the right-click menu. S3 renames of files over 5 GB work now.

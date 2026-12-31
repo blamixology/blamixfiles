@@ -110,6 +110,8 @@ else changed the file meanwhile. On 2FA SSH servers you enter the code once; tra
 - **Server to server:** right-click → *Copy to another server…* (or to another folder on the same one)
 - **Speed limits** for all transfers and per server, and a plain-text **transfer log**
   (View → Transfer log…, `blamixfiles log`)
+- **Copies within one server are made by the server** (SFTP/SCP with a shell, S3, WebDAV, Google Drive, Dropbox,
+  OneDrive), so nothing travels through this computer; right-click → *Duplicate* makes a copy next to the original
 - **Symbolic links:** copy what they point to (default), skip them, or recreate the same link on the other side
   (SFTP, SCP, this computer): speed menu → *Symbolic links*, the sync window, or `--links`. Folder links that
   loop are skipped

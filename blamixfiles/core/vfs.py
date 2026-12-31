@@ -23,6 +23,10 @@ class BackendError(Exception):
     """A user-facing error from a backend (message is shown as-is)."""
 
 
+class CopyUnsupported(BackendError):
+    """This server can't copy by itself after all: pass the data through this computer."""
+
+
 @dataclass
 class Entry:
     name: str
@@ -51,6 +55,8 @@ class Capabilities:
     symlinks: bool = False
     atomic_replace: bool = True    # rename over an existing file works
     partial_uploads: bool = False  # a broken upload leaves half a file, so upload to a part name first
+    copy: bool = False             # the server can copy a file itself (copy())
+    copy_overwrites: bool = False  # ...and may safely copy straight over an existing file
     extra: dict = field(default_factory=dict)
 
 
@@ -152,6 +158,11 @@ class Backend:
 
     def set_mtime(self, path: str, mtime: float) -> None:
         pass
+
+    def copy(self, src: str, dst: str, tick=None) -> None:
+        """Copy one file on the server, no data through this computer (only where caps.copy).
+        tick() is called while waiting; it may raise Cancelled."""
+        raise CopyUnsupported("This server can't copy files itself")
 
     def readlink(self, path: str) -> str:
         raise BackendError("Symbolic links aren't supported here")

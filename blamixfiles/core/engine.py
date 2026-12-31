@@ -25,7 +25,7 @@ from .errors import friendly, is_connection_error, is_unreachable
 from .links import FOLLOW, RECREATE, SKIP, loops, portable, stays_inside
 from .partial import is_part, part_name
 from .ratelimit import TokenBucket
-from .vfs import Backend, BackendError, Cancelled, Entry
+from .vfs import Backend, BackendError, Cancelled, CopyUnsupported, Entry
 
 POLICIES = {
     "ask": "Ask",                      # (GUI only; the CLI treats it as overwrite)
@@ -239,12 +239,14 @@ class TransferEngine:
         self._add([job])
         return job
 
-    def relay(self, site, entry: Entry, dst_site, dst_dir: str, dst_join=None) -> Job:
+    def relay(self, site, entry: Entry, dst_site, dst_dir: str, dst_join=None, name: str = "",
+              policy: str | None = None) -> Job:
         """Copy a file or folder from one server to another (or to another folder on the same one).
-        The data passes through this computer in a temporary file that is deleted right after."""
+        Within one server it copies by itself where it can; otherwise the data passes through
+        this computer in a temporary file that is deleted right after."""
         join = dst_join or (lambda a, b: (a.rstrip("/") + "/" + b) if a != "/" else "/" + b)
-        job = Job("relay", site, entry.path, join(dst_dir, entry.name), is_dir=entry.is_dir,
-                  size=entry.size, mtime=entry.mtime, dst_site=dst_site, link=entry.is_link)
+        job = Job("relay", site, entry.path, join(dst_dir, name or entry.name), is_dir=entry.is_dir,
+                  size=entry.size, mtime=entry.mtime, dst_site=dst_site, link=entry.is_link, policy=policy)
         self._add([job])
         return job
 
@@ -520,7 +522,14 @@ class TransferEngine:
                         job.status, job.error = DONE, ""
                     return
                 if job.kind == "relay":
-                    b2 = self._conn(job.dst_site, conns, "#dst")
+                    same = job.dst_site.id == job.site.id
+                    if same and (job.dst == job.src or job.dst.startswith(b.join(job.src, "x")[:-1])):
+                        if job.is_dir:
+                            raise BackendError("Can't copy a folder into itself")
+                        if job.dst == job.src:
+                            job.status, job.error = SKIPPED, "Source and target are the same"
+                            return
+                    b2 = b if same else self._conn(job.dst_site, conns, "#dst")
                     if job.is_dir:
                         self._expand_relay(job, b, b2)
                     else:
@@ -735,10 +744,17 @@ class TransferEngine:
         """Download into a temporary file, then upload it: every backend can read and write a real
         file (some need its size or to seek in it), which a pipe between the two can't promise."""
         import tempfile
-        if self._decide(job, job.size, job.mtime, dst.stat(job.dst)) is None:
+        existing = dst.stat(job.dst)
+        if self._decide(job, job.size, job.mtime, existing) is None:
             job.status = SKIPPED
             return
         job.done = job.resumed_from = 0
+        if src is dst and src.caps.copy:             # both on one server: let it do the work
+            try:
+                self._server_copy(job, src, existing)
+                return
+            except CopyUnsupported:
+                existing = dst.stat(job.dst)
         half = {"phase": 0}
         down_bucket, up_bucket = self.limits["download"], self.limits["upload"]
 
@@ -758,6 +774,47 @@ class TransferEngine:
             try:
                 dst.set_mtime(job.dst, job.mtime)
             except Exception:
+                pass
+        job.done = job.size
+        job.status = DONE
+
+    def _server_copy(self, job: Job, b: Backend, existing: Entry | None) -> None:
+        """Copy within one server. Goes through a part name where a broken or refused copy
+        could otherwise leave the target half written or missing."""
+        def tick() -> None:
+            if job.cancel_flag:
+                raise Cancelled()
+        if existing is not None and existing.is_dir:
+            raise BackendError("A folder with that name is in the way")
+        caps = b.caps
+        linked = existing is not None and existing.is_link and caps.partial_uploads     # written through, like uploads
+        via_part = caps.rename and not linked and (
+            caps.partial_uploads or (existing is not None and not caps.copy_overwrites))
+        target = job.dst
+        if via_part:
+            target = b.join(b.parent(job.dst), part_name(b.basename(job.dst), job.size, job.mtime))
+            if b.stat(target) is not None:
+                b.remove(target)
+        removed = False
+        try:
+            b.copy(job.src, target, tick)
+            tick()
+            if via_part:
+                if existing is not None and not caps.atomic_replace:
+                    b.remove(job.dst)
+                    removed = True
+                self._put_in_place(b, target, job.dst, existing)
+        except BaseException:
+            if via_part and not removed:             # (once the old file is gone, keep the copy)
+                try:
+                    b.remove(target)
+                except Exception:  # noqa: BLE001
+                    pass
+            raise
+        if self.preserve_mtime and caps.set_mtime and job.mtime:
+            try:
+                b.set_mtime(job.dst, job.mtime)
+            except Exception:  # noqa: BLE001
                 pass
         job.done = job.size
         job.status = DONE

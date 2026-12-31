@@ -27,7 +27,7 @@ def _drives() -> list[Entry]:
 class LocalBackend(Backend):
     name = "local"
     is_local = True
-    caps = Capabilities(resume=True, rename=True, chmod=not IS_WIN, set_mtime=True,
+    caps = Capabilities(copy=True, resume=True, rename=True, chmod=not IS_WIN, set_mtime=True,
                         symlinks=True, atomic_replace=True, partial_uploads=True)
 
     def home(self) -> str:
@@ -100,6 +100,14 @@ class LocalBackend(Backend):
 
     def remove_tree(self, path: str, progress=None) -> None:   # (one call: progress comes per item from the caller)
         shutil.rmtree(path)
+
+    def copy(self, src: str, dst: str, tick=None) -> None:
+        with open(src, "rb") as a, open(dst, "wb") as b:
+            while chunk := a.read(1024 * 1024):
+                if tick:
+                    tick()
+                b.write(chunk)
+        shutil.copystat(src, dst)
 
     def readlink(self, path: str) -> str:
         return os.readlink(path)

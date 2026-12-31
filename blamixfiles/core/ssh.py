@@ -428,3 +428,30 @@ def test_connection(site) -> str:
         return str(e)
     except Exception as e:
         return friendly_error(e)
+
+
+def copy_file(client, src: str, dst: str, tick=None) -> None:
+    """`cp` on the server. CopyUnsupported when that isn't possible (SFTP-only account, no cp):
+    the caller then passes the data through this computer."""
+    import shlex
+
+    from .vfs import CopyUnsupported
+    try:
+        chan = client.get_transport().open_session(timeout=15)
+    except (paramiko.SSHException, EOFError, OSError) as e:
+        raise CopyUnsupported(f"No shell on this server ({e})") from None
+    try:
+        try:
+            chan.exec_command(f"cp -p -- {shlex.quote(src)} {shlex.quote(dst)}")
+        except (paramiko.SSHException, EOFError, OSError) as e:
+            raise CopyUnsupported(f"The server doesn't run commands ({e})") from None
+        while not chan.exit_status_ready():
+            if tick:
+                tick()
+            if chan.recv_stderr_ready():
+                chan.recv_stderr(4096)
+            chan.status_event.wait(0.05)
+        if chan.recv_exit_status() != 0:
+            raise CopyUnsupported("cp failed on the server")
+    finally:
+        chan.close()

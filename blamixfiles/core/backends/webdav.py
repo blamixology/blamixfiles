@@ -18,7 +18,7 @@ from urllib.parse import quote, unquote, urlsplit
 
 import httpx
 
-from ..vfs import Backend, BackendError, Capabilities, Entry, ProgressFn
+from ..vfs import Backend, BackendError, Capabilities, CopyUnsupported, Entry, ProgressFn
 from .ftp import CertificateChanged, UntrustedCertificate
 
 BLOCK = 64 * 1024
@@ -43,7 +43,7 @@ def _fingerprint(host: str, port: int) -> str:
 
 class WebDAVBackend(Backend):
     name = "webdav"
-    caps = Capabilities(resume=False, rename=True, chmod=False, set_mtime=False,
+    caps = Capabilities(copy=True, copy_overwrites=True, resume=False, rename=True, chmod=False, set_mtime=False,
                         symlinks=False, atomic_replace=True)
 
     def __init__(self, site):
@@ -184,6 +184,14 @@ class WebDAVBackend(Backend):
 
     def rename(self, src: str, dst: str) -> None:
         self._req("MOVE", src, headers={"Destination": self._url(dst), "Overwrite": "T"})
+
+    def copy(self, src: str, dst: str, tick=None) -> None:
+        r = self._req("COPY", src, headers={"Destination": self._url(dst), "Overwrite": "T"},
+                      ok=(201, 204, 207, 405, 501, 502), timeout=httpx.Timeout(None, connect=15))
+        if r.status_code in (405, 501, 502):
+            raise CopyUnsupported("This server can't copy files itself")
+        if r.status_code == 207:                       # "multi-status": something didn't copy
+            raise BackendError(f"The server couldn't copy {src}")
 
     # ------------------------------------------------------------ data
     def download(self, path: str, fp: BinaryIO, offset: int = 0,

@@ -31,7 +31,7 @@ def _q(path: str) -> str:
 
 class SCPBackend(Backend):
     name = "scp"
-    caps = Capabilities(resume=False, rename=True, chmod=True, set_mtime=True,
+    caps = Capabilities(copy=True, resume=False, rename=True, chmod=True, set_mtime=True,
                         symlinks=True, atomic_replace=True, partial_uploads=True)
 
     def __init__(self, site, interactive=None):
@@ -151,6 +151,9 @@ class SCPBackend(Backend):
 
     def makedirs(self, path: str) -> None:
         self.run(f"mkdir -p -- {_q(path)}")
+
+    def copy(self, src: str, dst: str, tick=None) -> None:
+        ssh.copy_file(self.client, src, dst, tick)
 
     def readlink(self, path: str) -> str:
         return self.run(f"readlink -- {_q(path)}")[1].rstrip("\r\n")

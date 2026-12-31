@@ -12,7 +12,7 @@ SINGLE_LIMIT = 16 * 1024 * 1024
 
 class DropboxBackend(CloudBackend):
     name = "dropbox"
-    caps = Capabilities(resume=False, rename=True, chmod=False, set_mtime=False, symlinks=False,
+    caps = Capabilities(copy=True, resume=False, rename=True, chmod=False, set_mtime=False, symlinks=False,
                         atomic_replace=False)
     api_env = "BLAMIXFILES_DROPBOX_API"
     api_default = "https://api.dropboxapi.com"
@@ -83,6 +83,10 @@ class DropboxBackend(CloudBackend):
 
     def rename(self, src: str, dst: str) -> None:
         self.request("POST", "/2/files/move_v2", json={"from_path": self._p(src), "to_path": self._p(dst),
+                                                       "autorename": False})
+
+    def copy(self, src: str, dst: str, tick=None) -> None:
+        self.request("POST", "/2/files/copy_v2", json={"from_path": self._p(src), "to_path": self._p(dst),
                                                        "autorename": False})
 
     # ---- data

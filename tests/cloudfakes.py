@@ -197,6 +197,13 @@ class FakeDropbox(FakeCloud):
             n.parent, n.name = parent, dst.rsplit("/", 1)[1]
             parent.children.append(n)
             return self.ok({"metadata": self.meta(n)})
+        if p == "/2/files/copy_v2":
+            n = self.find(body["from_path"])
+            if n is None:
+                return self.err("from_lookup/not_found")
+            if self.find(body["to_path"]):
+                return self.err("to/conflict/file")
+            return self.ok({"metadata": self.meta(self.add(body["to_path"], n.data))})
         if p == "/2/files/download":
             n = self.find(arg["path"])
             return self.ranged(req, n.data) if n else self.err("path/not_found")
@@ -237,7 +244,7 @@ class FakeOneDrive(FakeCloud):
         return {"error": {"code": "InvalidAuthenticationToken", "message": "expired"}}
 
     def public(self, req) -> bool:
-        return req.path.startswith(("/dl/", "/upload/"))
+        return req.path.startswith(("/dl/", "/upload/", "/monitor/"))
 
     def err(self, code: str, status: int = 404) -> Response:
         return Response(json.dumps({"error": {"code": code, "message": code}}), status, content_type="application/json")
@@ -261,7 +268,13 @@ class FakeOneDrive(FakeCloud):
                 return self.ok({"nextExpectedRanges": [f"{len(up['data'])}-"]}, 202)
             del self.uploads[p[8:]]
             return self.ok(self.meta(self._write(up["path"], up["data"])), 201)
-        m = re.match(r"^/me/drive/root(?::(?P<path>.*?):)?(?P<rest>/children|/content|/createUploadSession)?$", p)
+        if p.startswith("/monitor/"):
+            state = self.uploads[p]
+            state["polls"] += 1
+            if state["polls"] < 2:
+                return self.ok({"status": "inProgress"}, 202)
+            return self.ok(state["result"])
+        m = re.match(r"^/me/drive/root(?::(?P<path>.*?):)?(?P<rest>/children|/content|/createUploadSession|/copy)?$", p)
         if not m:
             return Response("no route " + p, 404)
         path, rest = m.group("path") or "/", m.group("rest") or ""
@@ -279,6 +292,18 @@ class FakeOneDrive(FakeCloud):
             return Response("", 302, headers={"Location": f"{self.base}/dl/{n.id}"}) if n else self.err("itemNotFound")
         if rest == "/content" and req.method == "PUT":
             return self.ok(self.meta(self._write(path, req.get_data())), 201)
+        if rest == "/copy":
+            body = req.get_json()
+            parent = self.root if body["parentReference"]["id"] == self.root.id else self.by_id(body["parentReference"]["id"])
+            name = body["name"]
+            key = f"/monitor/{time.time_ns()}"
+            if any(c.name == name for c in parent.children):
+                result = {"status": "failed", "error": {"code": "nameAlreadyExists"}}
+            else:
+                self.add(parent.path().rstrip("/") + "/" + name, n.data)
+                result = {"status": "completed"}
+            self.uploads[key] = {"polls": 0, "result": result}
+            return Response("", 202, headers={"Location": self.base + key})
         if rest == "/createUploadSession":
             sid = f"u{len(self.uploads)}{time.time_ns()}"
             self.uploads[sid] = {"path": path, "data": b""}
@@ -331,6 +356,14 @@ class FakeDrive(FakeCloud):
     def public(self, req) -> bool:
         return req.path.startswith("/upload-session/")
 
+    def _copy(self, fid: str, body: dict):
+        n, parent = self.by_id(fid), self.by_id(body["parents"][0])
+        new = Node(body["name"], False, parent, n.data)
+        parent.children.append(new)
+        if "modifiedTime" in body:
+            new.mtime = parse_iso(body["modifiedTime"])
+        return self.ok(self.meta(new))
+
     def err(self, reason: str, status: int = 404) -> Response:
         return Response(json.dumps({"error": {"errors": [{"reason": reason}], "message": reason}}), status,
                         content_type="application/json")
@@ -359,6 +392,9 @@ class FakeDrive(FakeCloud):
             n = Node(body["name"], body.get("mimeType") == self.FOLDER, parent)
             parent.children.append(n)
             return self.ok(self.meta(n))
+        m = re.match(r"^/drive/v3/files/([^/]+)/copy$", p)
+        if m and req.method == "POST":
+            return self._copy(m.group(1), req.get_json())
         m = re.match(r"^/drive/v3/files/([^/]+)$", p)
         if m:
             n = self.by_id(m.group(1))

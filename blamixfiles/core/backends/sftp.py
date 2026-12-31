@@ -8,14 +8,14 @@ from typing import BinaryIO
 import paramiko
 
 from .. import ssh
-from ..vfs import Backend, BackendError, Capabilities, Entry, ProgressFn
+from ..vfs import Backend, BackendError, Capabilities, CopyUnsupported, Entry, ProgressFn
 
 BLOCK = 64 * 1024
 
 
 class SFTPBackend(Backend):
     name = "sftp"
-    caps = Capabilities(resume=True, rename=True, chmod=True, set_mtime=True,
+    caps = Capabilities(copy=True, resume=True, rename=True, chmod=True, set_mtime=True,
                         symlinks=True, atomic_replace=True, partial_uploads=True)
 
     def __init__(self, site, interactive=None):
@@ -131,6 +131,13 @@ class SFTPBackend(Backend):
         if self.stat(dst) is not None:
             self.sftp.remove(dst)
         self.sftp.rename(src, dst)
+
+    def copy(self, src: str, dst: str, tick=None) -> None:
+        ssh.copy_file(self.client, src, dst, tick)
+        # the shell may see other folders than SFTP does (chroots, NAS boxes): check the result
+        a, b = self.stat(src), self.stat(dst)
+        if not a or not b or a.size != b.size or abs(a.mtime - b.mtime) > 2:
+            raise CopyUnsupported("The server's shell doesn't see the same files as SFTP")
 
     def readlink(self, path: str) -> str:
         return self.sftp.readlink(path) or ""

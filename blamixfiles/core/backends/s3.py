@@ -24,10 +24,12 @@ MAX_PARTS = 10_000
 PARALLEL = 4                        # parts in flight at once
 MB = 1024 * 1024
 
+COPY_LIMIT = 5 * 1024 ** 3      # largest object CopyObject takes
+COPY_PART = 512 * 1024 ** 2
 
 class S3Backend(Backend):
     name = "s3"
-    caps = Capabilities(resume=False, rename=True, chmod=False, set_mtime=False,
+    caps = Capabilities(copy=True, copy_overwrites=True, resume=False, rename=True, chmod=False, set_mtime=False,
                         symlinks=False, atomic_replace=True)
 
     def __init__(self, site):
@@ -228,8 +230,40 @@ class S3Backend(Backend):
             raise FileNotFoundError(2, "No such file", src)
         if st.is_dir:
             raise BackendError("Renaming folders isn't supported on S3 (it would copy every object).")
-        self._call(self.client.copy_object, src, Bucket=db, Key=dk, CopySource={"Bucket": sb, "Key": sk})
+        self.copy(src, dst)
         self._call(self.client.delete_object, src, Bucket=sb, Key=sk)
+
+    def copy(self, src: str, dst: str, tick=None) -> None:
+        sb, sk = self._split(src)
+        db, dk = self._split(dst)
+        if not dk:
+            raise BackendError("Choose a bucket first: files can't be stored at the top level")
+        source = {"Bucket": sb, "Key": sk}
+        head = self._call(self.client.head_object, src, Bucket=sb, Key=sk)
+        size = head.get("ContentLength", 0)
+        if size <= COPY_LIMIT:
+            self._call(self.client.copy_object, src, Bucket=db, Key=dk, CopySource=source)
+            return
+        # CopyObject stops at 5 GB: copy bigger objects in ranges (the metadata doesn't come along by itself)
+        meta = {k: head[k] for k in ("ContentType", "Metadata") if head.get(k)}
+        uid = self._call(self.client.create_multipart_upload, dst, Bucket=db, Key=dk, **meta)["UploadId"]
+        part_size = max(COPY_PART, self._part_size(size))
+        try:
+            parts = []
+            for n, start in enumerate(range(0, size, part_size), 1):
+                if tick:
+                    tick()
+                r = self._call(self.client.upload_part_copy, src, Bucket=db, Key=dk, UploadId=uid, PartNumber=n,
+                               CopySource=source, CopySourceRange=f"bytes={start}-{min(size, start + part_size) - 1}")
+                parts.append({"PartNumber": n, "ETag": r["CopyPartResult"]["ETag"]})
+            self._call(self.client.complete_multipart_upload, dst, Bucket=db, Key=dk, UploadId=uid,
+                       MultipartUpload={"Parts": parts})
+        except BaseException:
+            try:
+                self.client.abort_multipart_upload(Bucket=db, Key=dk, UploadId=uid)
+            except Exception:  # noqa: BLE001
+                pass
+            raise
 
     def checksum(self, path, algos=("sha256", "md5")):
         """S3's ETag is the MD5 of the content for objects uploaded in one part (not for

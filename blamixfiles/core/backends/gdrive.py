@@ -22,7 +22,7 @@ def _q(name: str) -> str:
 
 class GDriveBackend(CloudBackend):
     name = "gdrive"
-    caps = Capabilities(resume=False, rename=True, chmod=False, set_mtime=True, symlinks=False,
+    caps = Capabilities(copy=True, resume=False, rename=True, chmod=False, set_mtime=True, symlinks=False,
                         atomic_replace=False)
     api_env = "BLAMIXFILES_GDRIVE_API"
     api_default = "https://www.googleapis.com"
@@ -156,6 +156,14 @@ class GDriveBackend(CloudBackend):
     def set_mtime(self, path: str, mtime: float) -> None:
         m = self._need(path)
         self.request("PATCH", f"/drive/v3/files/{m['id']}", json={"modifiedTime": self.to_iso(mtime)})
+
+    def copy(self, src: str, dst: str, tick=None) -> None:
+        m = self._need(src)                            # (files only: Drive can't copy a folder)
+        body = {"name": self.basename(dst), "parents": [self._need(self.parent(dst))["id"]]}
+        if m.get("modifiedTime"):
+            body["modifiedTime"] = m["modifiedTime"]
+        self.ids[self.normalize(dst)] = self.request("POST", f"/drive/v3/files/{m['id']}/copy",
+                                                     params={"fields": FIELDS}, json=body).json()
 
     # ---- data
     def download(self, path: str, fp, offset: int = 0, progress: ProgressFn | None = None) -> None:

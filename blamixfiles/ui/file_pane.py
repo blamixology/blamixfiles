@@ -698,6 +698,18 @@ class FilePane(QWidget):
         le, re_ = (entry, target) if left is self else (target, entry)
         compare_files(self.window(), left, le, right, re_)
 
+    def duplicate(self, entries: list) -> None:
+        """A copy next to the original, made by the server itself where it can."""
+        taken = {e.name for e in self.entries}
+        for e in entries:
+            stem, ext = (e.name, "") if e.is_dir else os.path.splitext(e.name)
+            name, n = f"{stem} copy{ext}", 2
+            while name in taken:
+                name, n = f"{stem} copy {n}{ext}", n + 1
+            taken.add(name)
+            self.window().engine.relay(self.session.site, e, self.session.site, self.path, name=name, policy="skip")
+        self.message.emit(f"Duplicating {len(entries)} item(s)", False)
+
     def copy_to_server(self, entries: list) -> None:
         from .tools import RelayDialog
         win = self.window()
@@ -732,6 +744,8 @@ class FilePane(QWidget):
                             "Download" if remote else "Upload", self.send_selected)
             m.addSeparator()
             m.addAction(icon("edit"), "Rename (F2)", self.rename_selected).setEnabled(len(sel) == 1)
+            if remote:
+                m.addAction(icon("copy"), "Duplicate", lambda: self.duplicate(sel))
             if b is not None and b.caps.chmod:
                 m.addAction(icon("lock"), "Permissions…", self.chmod_selected)
             m.addAction(icon("copy"), "Copy path",
