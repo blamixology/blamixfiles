@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 from typing import BinaryIO
 
+from .. import archive
 from ..vfs import BackendError, Backend, Capabilities, Entry, ProgressFn
 
 CHUNK = 256 * 1024
@@ -68,9 +69,18 @@ class LocalBackend(Backend):
                      is_dir=statmod.S_ISDIR(st.st_mode), size=st.st_size, mtime=st.st_mtime,
                      mode=st.st_mode, is_link=is_link, link_target=target)
 
+    # A path into an archive ("…/backup.zip/logs") can be listed, looked at and read: nothing else.
+    @staticmethod
+    def _inside(path: str, member: "archive.Member") -> Entry:
+        return Entry(name=os.path.basename(path), path=path, is_dir=member.is_dir, size=member.size,
+                     mtime=member.mtime)
+
     def list(self, path: str) -> list[Entry]:
         if IS_WIN and not path:
             return _drives()
+        if not os.path.isdir(path) and (found := archive.split(path)):
+            return [self._inside(os.path.join(path, m.path.rpartition("/")[2]), m)
+                    for m in archive.listing(*found)]
         out = []
         with os.scandir(path) as it:
             for d in it:
@@ -83,8 +93,10 @@ class LocalBackend(Backend):
     def stat(self, path: str) -> Entry | None:
         try:
             return self._entry(path)
-        except FileNotFoundError:
-            return None
+        except (FileNotFoundError, NotADirectoryError):
+            found = archive.split(path)
+            member = archive.find(*found) if found and found[1] else None
+            return None if member is None else self._inside(path, member)
 
     def mkdir(self, path: str) -> None:
         os.mkdir(path)
@@ -139,6 +151,9 @@ class LocalBackend(Backend):
 
     def download(self, path: str, fp: BinaryIO, offset: int = 0,
                  progress: ProgressFn | None = None) -> None:
+        if not os.path.exists(path) and (found := archive.split(path)):
+            archive.read_into(*found, fp, offset, progress)
+            return
         with open(path, "rb") as f:
             f.seek(offset)
             while chunk := f.read(CHUNK):

@@ -193,6 +193,11 @@ class SiteTab(QWidget):
         on_ui(lambda: self.log_view.appendPlainText(f"{stamp}  {'✖ ' if error else ''}{msg}"))
 
     def transfer(self, entries: list[Entry], src: FilePane, target: str) -> None:
+        into_local = src is not self.local and not os.path.isdir(target or self.local.path)
+        if (src is self.local and self.local.in_archive()) or (into_local and self.local.in_archive()):
+            self.win.show_message("Archives can't be transferred out of or into directly: extract first "
+                                  "(right-click → Extract).", True)
+            return
         if src is self.local:
             self.upload([e.path for e in entries], target or self.remote.path)
         else:
@@ -202,6 +207,9 @@ class SiteTab(QWidget):
 
     def upload(self, paths: list[str], target: str) -> None:
         if not target:
+            return
+        if any(not os.path.lexists(p) for p in paths):           # (dragged from inside an archive)
+            self.win.show_message("Extract it from the archive first.", True)
             return
         join = (self.remote_session.backend.join if self.remote_session.backend
                 else (lambda a, b: a.rstrip("/") + "/" + b))
@@ -219,7 +227,7 @@ class SiteTab(QWidget):
         local, remote = self.local.path, self.remote.path
         site = self.remote_session.site
         backend = self.remote_session.backend
-        if not local or not remote or backend is None:
+        if not local or not remote or backend is None or self.local.in_archive():
             self.win.show_message("Connect to the server first, then open the folders to keep in step.", True)
             self.watch_btn.setChecked(False)
             return
@@ -309,6 +317,9 @@ class SiteTab(QWidget):
         self.stop_watch()
         self._keepalive.stop()
         self.win.settings["last_local_dir"] = self.local.path
+        for pane in (self.local, self.remote):
+            if pane._deleting is not None:
+                pane._deleting.set()                    # stop a delete, compress … still running
         if self.preview is not None:
             self.preview.shutdown()
         self.local_session.close()
@@ -1029,6 +1040,9 @@ class MainWindow(QMainWindow):
         tab = tab or self.tabs.currentWidget()
         if not isinstance(tab, SiteTab):
             self.show_message("Open a site first: sync compares the two folders of a site tab.", True)
+            return
+        if tab.local.in_archive():
+            self.show_message("Leave the archive first: sync compares two folders.", True)
             return
         SyncDialog(self, tab, profile, auto_compare=auto).exec()
 

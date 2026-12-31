@@ -944,6 +944,50 @@ def test_tray_menu_and_keeping_running(app, window, tmp_path, monkeypatch):
         assert tab.watcher is None
 
 
+def test_compress_look_inside_and_extract_from_the_lists(app, window, tmp_path, monkeypatch):
+    from blamixfiles.ui import archive_actions
+
+    local, root = tmp_path / "L", tmp_path / "srv"
+    (local / "docs").mkdir(parents=True)
+    root.mkdir()
+    (local / "docs" / "a.txt").write_text("alpha")
+    with SFTPTestServer(root) as srv:
+        site = Site(name="web", protocol="sftp", host="127.0.0.1", port=srv.port, username=USER,
+                    password=PASSWORD, local_dir=str(local))
+        window.store.upsert(site)
+        window.open_site(window.store.sites[site.id])
+        tab = window.site_tabs()[0]
+        pane = tab.local
+        assert wait(app, lambda: tab.remote.path == "/" and [e.name for e in pane.entries] == ["docs"])
+        said = []
+        pane.message.connect(lambda text, error: said.append((text, error)))
+
+        archive_actions.compress(pane, pane.entries, "zip")
+        assert wait(app, lambda: {e.name for e in pane.entries} == {"docs", "docs.zip"})
+        item = next(pane.tree.topLevelItem(i) for i in range(pane.tree.topLevelItemCount())
+                    if pane.tree.topLevelItem(i).entry.name == "docs.zip")
+        pane._activated(item, 0)                                   # double-click looks inside
+        assert wait(app, lambda: [e.name for e in pane.entries] == ["docs"])
+        assert pane.in_archive()
+        pane.tree.selectAll()
+        pane.delete_selected()
+        assert "can only be read" in said[-1][0]
+        window.open_sync(tab)
+        assert (local / "docs.zip").exists()
+
+        tab.transfer(pane.entries, pane, tab.remote.path)          # not straight out of an archive
+        assert not list(root.iterdir())
+        archive_actions.extract_from_inside(pane, pane.entries)    # to the other list only if it's local
+        assert wait(app, lambda: (local / "docs 2").is_dir() or (local / "docs" / "docs").is_dir())
+        assert wait(app, lambda: pane._deleting is None)
+        pane.go_up()
+        assert wait(app, lambda: not pane.in_archive() and "docs.zip" in [e.name for e in pane.entries])
+        assert any(p.name.startswith("docs ") and p.is_dir() for p in local.iterdir())
+        archive_actions.extract(pane, next(e for e in pane.entries if e.name == "docs.zip"))
+        assert wait(app, lambda: pane._deleting is None and len(list(local.rglob("a.txt"))) == 3)
+        assert wait(app, lambda: len(pane.entries) == len(os.listdir(local)))
+
+
 def test_markdown_files_show_text_side_by_side_or_preview(app, tmp_path):
     from blamixfiles.core.vfs import Entry
     from blamixfiles.ui.editor import EditorTab, is_markdown

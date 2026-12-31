@@ -15,11 +15,12 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDialog, QHBoxLa
                                QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from ..core.backends import STORAGE_CLASSES
-from ..core import undo
+from ..core import archive, undo
 from ..core.rename import rename_one
 from ..core.undo import History
 from ..core.vfs import BackendError, Cancelled, Entry
 from .bridge import on_ui
+from . import archive_actions
 from . import share as share_ui
 from .fmt import human_size, human_time
 from .folder_tree import FolderTree
@@ -271,7 +272,7 @@ class FilePane(QWidget):
         srow = QHBoxLayout()
         srow.setContentsMargins(0, 0, 6, 0)
         srow.addWidget(self.status, 1)
-        self.stop_btn = QToolButton(toolTip="Stop deleting (what's already gone stays gone)")
+        self.stop_btn = QToolButton(toolTip="Stop (when deleting: what's already gone stays gone)")
         self.stop_btn.setText("Stop")
         self.stop_btn.setToolButtonStyle(Qt.ToolButtonTextOnly)
         self.stop_btn.clicked.connect(lambda: self._deleting is not None and self._deleting.set())
@@ -402,6 +403,34 @@ class FilePane(QWidget):
             it.setHidden(bool(t) and t not in it.entry.name.lower())
 
     # ------------------------------------------------------------ selection
+    def _archive_menu(self, m, sel) -> None:
+        if len(sel) == 1 and sel[0].is_dir:
+            m.addAction(icon("folder-open"), "Open", lambda: self.open_dir(sel[0].path))
+        if len(sel) == 1:
+            m.addAction(icon("eye"), "Preview (Space)", lambda: self.preview_toggle.emit(self))
+        if sel:
+            m.addAction(icon("download"), "Extract selected",
+                        lambda: archive_actions.extract_from_inside(self, sel))
+        m.addAction(icon("download"), "Extract everything here",
+                    lambda: archive_actions.extract_from_inside(self, []))
+
+    def _compress_menu(self, m, sel, b) -> None:
+        local = self.session.is_local
+        if not local and not (b is not None and b.caps.extra.get("tar")):
+            return
+        m.addSeparator()
+        sub = m.addMenu(icon("import"), "Compress" if local else "Compress on the server")
+        for fmt, suffix in archive.FORMATS.items():
+            sub.addAction(f"to {suffix}", lambda fmt=fmt: archive_actions.compress(self, sel, fmt))
+        one = sel[0] if len(sel) == 1 and not sel[0].is_dir else None
+        if one is not None and archive.kind(one.name) and (local or archive.kind(one.name) != "7z"):
+            m.addAction(icon("folder-open"), "Extract here", lambda: archive_actions.extract(self, one))
+            if local:
+                m.addAction(icon("search"), "Look inside", lambda: self.open_dir(one.path))
+        if not local:
+            m.addAction(icon("download"), "Download as archive…",
+                        lambda: archive_actions.download_as_archive(self, sel))
+
     def focused_entry(self) -> Entry | None:
         """The selected item the cursor is on (else the first selected one)."""
         cur, picked = self.tree.currentItem(), self.tree.selectedItems()
@@ -416,14 +445,34 @@ class FilePane(QWidget):
             return
         if item.entry.is_dir:
             self.open_dir(item.entry.path)
+        elif self.session.is_local and archive.kind(item.entry.name) and os.path.isfile(item.entry.path):
+            self.open_dir(item.entry.path)             # look inside, as if it were a folder
+        elif self.in_archive():
+            self.preview_toggle.emit(self)             # nothing there to edit
         else:
             self.edit.emit(item.entry, self)
 
     def _edit_external_selected(self) -> None:
+        if self._read_only():
+            return
         for e in [e for e in self.selected() if not e.is_dir][:5]:
             self.edit_external.emit(e, self)
 
+    # ------------------------------------------------------------ inside an archive
+    def in_archive(self) -> bool:
+        return self.session.is_local and bool(self.path) and not os.path.isdir(self.path) \
+            and archive.split(self.path) is not None
+
+    def _read_only(self) -> bool:
+        """Say why nothing can be changed here, and whether that's so."""
+        if self.in_archive():
+            self.message.emit("This is inside an archive: it can only be read. Extract it first.", True)
+            return True
+        return False
+
     def _edit_selected(self) -> None:
+        if self._read_only():
+            return
         files = [e for e in self.selected() if not e.is_dir]
         for e in files[:5]:
             self.edit.emit(e, self)
@@ -457,6 +506,8 @@ class FilePane(QWidget):
         return True
 
     def new_folder(self) -> None:
+        if self._read_only():
+            return
         name, ok = QInputDialog.getText(self, "New folder", "Folder name:")
         name = name.strip()
         if not (ok and name) or self.session.backend is None:
@@ -466,6 +517,8 @@ class FilePane(QWidget):
 
     def new_file(self) -> None:
         """An empty file in this folder, opened in the editor right away."""
+        if self._read_only():
+            return
         name, ok = QInputDialog.getText(self, "New file", "File name:")
         name = name.strip()
         if not (ok and name) or self.session.backend is None:
@@ -489,7 +542,7 @@ class FilePane(QWidget):
 
     def rename_selected(self) -> None:
         sel = self.selected()
-        if len(sel) != 1:
+        if len(sel) != 1 or self._read_only():
             return
         e = sel[0]
         name, ok = QInputDialog.getText(self, "Rename", "New name:", text=e.name)
@@ -528,10 +581,10 @@ class FilePane(QWidget):
 
     def delete_selected(self, permanent: bool = False) -> None:
         sel = self.selected()
-        if not sel:
+        if not sel or self._read_only():
             return
         if self._deleting is not None:
-            self.message.emit("A delete is still running in this list.", True)
+            self.message.emit("Something is still running in this list.", True)
             return
         what = sel[0].name if len(sel) == 1 else f"{len(sel)} items"
         trash = self.session.is_local and not permanent
@@ -814,6 +867,10 @@ class FilePane(QWidget):
         m = QMenu(self)
         b = self.session.backend
         remote = not self.session.is_local
+        if self.in_archive():
+            self._archive_menu(m, sel)
+            m.exec(self.tree.viewport().mapToGlobal(pos))
+            return
         if sel:
             files = [e for e in sel if not e.is_dir]
             if len(sel) == 1 and sel[0].is_dir:
@@ -852,6 +909,7 @@ class FilePane(QWidget):
                 m.addAction(icon("split-h"), "Compare with the other side", lambda: self.compare(sel[0]))
             if remote:
                 m.addAction(icon("server"), "Copy to another server…", lambda: self.copy_to_server(sel))
+            self._compress_menu(m, sel, b)
             m.addSeparator()
             if self.session.is_local:
                 m.addAction(icon("trash"), f"Move to {TRASH}", lambda: self.delete_selected())

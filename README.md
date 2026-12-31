@@ -105,6 +105,9 @@ else changed the file meanwhile. On 2FA SSH servers you enter the code once; tra
 - **Quick preview (Space):** a side panel with the selected file, on either side: pictures with their pixel
   size, the start of text files, the first page of a PDF. Server files are only read when you look, big ones not
   at all, and nothing is saved to disk
+- **Archives:** make and unpack zip and tar.gz, unpack 7z, and look inside one like a folder (read-only).
+  On SSH servers *Compress* and *Extract here* run the server's own `tar`/`zip`/`unzip` with a Stop button,
+  and *Download as archive* fetches a folder as one .tar.gz. Always into a new file or folder
 - **In the background:** a notification when the queue finishes or a transfer fails while you're elsewhere,
   progress on the Windows taskbar button (a count on the macOS dock), and a tray icon to pause, limit speed
   or stop a folder watch. Closing the window can leave it running in the tray (asked when a watch is on; or
