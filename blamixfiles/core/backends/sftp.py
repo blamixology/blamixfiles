@@ -16,7 +16,7 @@ BLOCK = 64 * 1024
 class SFTPBackend(Backend):
     name = "sftp"
     caps = Capabilities(resume=True, rename=True, chmod=True, set_mtime=True,
-                        symlinks=True, atomic_replace=True)
+                        symlinks=True, atomic_replace=True, partial_uploads=True)
 
     def __init__(self, site, interactive=None):
         self.site = site

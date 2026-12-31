@@ -26,7 +26,7 @@ def _client():
 class SMBBackend(Backend):
     name = "smb"
     caps = Capabilities(resume=True, rename=True, chmod=False, set_mtime=True, symlinks=False,
-                        atomic_replace=True)
+                        atomic_replace=True, partial_uploads=True)
 
     def __init__(self, site):
         self.site = site

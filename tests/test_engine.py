@@ -393,3 +393,144 @@ def test_quick_connect_jobs_are_not_saved(tmp_path):
     store.sync(E.Job("upload", Site(host="quick"), "/a", "/b"))
     store.sync(E.Job("upload", saved, "/a", "/b"))
     assert len(store.load({saved.id: saved})) == 1
+
+
+# ------------------------------------------------------------------ part files
+def breaking(connect_backend, method: str, after: int):
+    """A connector whose first `method` call ("download" or "upload") fails after `after` bytes."""
+    armed = [True]
+
+    def connector(site):
+        b = connect_backend(site)
+        real = getattr(b, method)
+
+        def wrapped(a, c, offset=0, progress=None):
+            if not armed[0]:
+                return real(a, c, offset, progress)
+            armed[0] = False
+            if method == "download":
+                c.write(b.read_bytes(a)[:after])
+            else:
+                real(__import__("io").BytesIO(a.read(after)), c, 0, None)
+            progress(after)
+            raise PermissionError("broken on purpose")
+        setattr(b, method, wrapped)
+        return b
+    return connector
+
+
+def parts(folder):
+    return [p.name for p in folder.iterdir() if p.name.endswith(".blamixfiles-part")]
+
+
+@pytest.mark.parametrize("change_source", [False, True])
+def test_broken_download_never_takes_the_final_name(served, tmp_path, change_source):
+    site, root = served
+    data = os.urandom(300_000)
+    (root / "f.bin").write_bytes(data)
+    b = open_backend(site)
+    entry = b.stat("/f.bin")
+    b.close()
+    out = tmp_path / "out"
+    out.mkdir()
+    eng = E.TransferEngine(breaking(open_backend, "download", 100_000), workers=1)
+    job = eng.download(site, entry, str(out))
+    assert eng.wait(30)
+    assert job.status == E.FAILED and not (out / "f.bin").exists() and len(parts(out)) == 1
+    if change_source:
+        data = os.urandom(310_000)
+        (root / "f.bin").write_bytes(data)
+    eng.retry(job.id)
+    assert eng.wait(30)
+    assert job.status == E.DONE, job.error
+    assert job.resumed_from == (0 if change_source else 100_000)
+    assert (out / "f.bin").read_bytes() == data
+    assert len(parts(out)) == (1 if change_source else 0)       # the outdated part stays behind
+    eng.shutdown()
+
+
+@pytest.mark.parametrize("change_source", [False, True])
+def test_broken_upload_never_takes_the_final_name(served, tmp_path, change_source):
+    site, root = served
+    if site.protocol == "webdav":
+        pytest.skip("WebDAV uploads go straight to the target")
+    src = tmp_path / "f.bin"
+    data = os.urandom(300_000)
+    src.write_bytes(data)
+    (root / "f.bin").write_text("the old version")
+    eng = E.TransferEngine(breaking(open_backend, "upload", 100_000), workers=1)
+    job = eng.upload(site, str(src), "/")
+    assert eng.wait(30)
+    assert job.status == E.FAILED and (root / "f.bin").read_text() == "the old version"
+    assert len(parts(root)) == 1
+    if change_source:
+        data = os.urandom(310_000)
+        src.write_bytes(data)
+    eng.retry(job.id)
+    assert eng.wait(30)
+    assert job.status == E.DONE, job.error
+    assert job.resumed_from == (0 if change_source else 100_000)
+    assert (root / "f.bin").read_bytes() == data
+    eng.shutdown()
+
+
+def test_resume_starts_over_when_the_source_is_newer_than_the_half_file(served, tmp_path):
+    """Half files left under the final name (by 1.2, or another program) are only continued
+    when the source hasn't changed since."""
+    site, root = served
+    src = tmp_path / "f.bin"
+    data = os.urandom(200_000)
+    src.write_bytes(data)
+    (root / "f.bin").write_bytes(os.urandom(50_000))
+    os.utime(root / "f.bin", (src.stat().st_mtime - 3600,) * 2)
+    eng = E.TransferEngine(lambda s: open_backend(s), workers=1, policy="resume")
+    job = eng.upload(site, str(src), "/")
+    assert eng.wait(30)
+    assert job.status == E.DONE and job.resumed_from == 0
+    assert (root / "f.bin").read_bytes() == data
+    eng.shutdown()
+
+
+def test_part_files_are_not_synced():
+    from blamixfiles.core.sync import excluded
+    assert excluded("a/x.1234abcd.blamixfiles-part", "x.1234abcd.blamixfiles-part", [])
+
+
+def test_a_leftover_part_does_not_override_skip_existing(served, tmp_path):
+    site, root = served
+    (root / "f.bin").write_bytes(os.urandom(300_000))
+    b = open_backend(site)
+    entry = b.stat("/f.bin")
+    b.close()
+    out = tmp_path / "out"
+    out.mkdir()
+    eng = E.TransferEngine(breaking(open_backend, "download", 100_000), workers=1, policy="skip")
+    eng.download(site, entry, str(out))
+    assert eng.wait(30)
+    (out / "f.bin").write_text("mine")
+    job = eng.download(site, entry, str(out))
+    assert eng.wait(30)
+    assert job.status == E.SKIPPED and (out / "f.bin").read_text() == "mine"
+    eng.shutdown()
+
+
+def test_upload_where_the_server_refuses_renames(served, tmp_path):
+    site, root = served
+    if site.protocol == "webdav":
+        pytest.skip("WebDAV uploads go straight to the target")
+
+    def connector(s):
+        b = open_backend(s)
+
+        def refuse(src, dst):
+            raise PermissionError("renaming is not allowed")
+        b.rename = refuse
+        return b
+    src = tmp_path / "f.bin"
+    src.write_bytes(os.urandom(100_000))
+    eng = E.TransferEngine(connector, workers=1)
+    job = eng.upload(site, str(src), "/")
+    assert eng.wait(30)
+    assert job.status == E.DONE, job.error
+    assert (root / "f.bin").read_bytes() == src.read_bytes() and not parts(root)
+    eng.shutdown()

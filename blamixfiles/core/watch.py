@@ -23,7 +23,7 @@ from typing import Callable
 DEFAULT_IGNORE = (
     ".git", ".svn", ".hg", ".idea", ".vscode", "node_modules", "__pycache__", ".venv", "venv",
     ".DS_Store", "Thumbs.db", "desktop.ini",
-    "*.swp", "*.swo", "*.swx", "*~", ".#*", "#*#", "*.tmp", "*.temp", "*.part", "*.crdownload",
+    "*.swp", "*.swo", "*.swx", "*~", ".#*", "#*#", "*.tmp", "*.temp", "*.part", "*.blamixfiles-part", "*.crdownload",
     "~$*", ".~lock.*",
 )
 

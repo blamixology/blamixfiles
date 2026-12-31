@@ -175,7 +175,7 @@ class FTPBackend(Backend):
         self.ftp: ftplib.FTP | None = None
         self.features: set[str] = set()
         self.caps = Capabilities(resume=True, rename=True, chmod=True, set_mtime=False,
-                                 symlinks=False, atomic_replace=False)
+                                 symlinks=False, atomic_replace=False, partial_uploads=True)
         self._mlsd = True
         self.secure = site.protocol in ("ftps", "ftps-implicit")
         # LIST shows times in the server's local time zone (MLSD/MDTM are UTC). Seconds

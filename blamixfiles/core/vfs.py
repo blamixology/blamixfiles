@@ -50,6 +50,7 @@ class Capabilities:
     set_mtime: bool = False
     symlinks: bool = False
     atomic_replace: bool = True    # rename over an existing file works
+    partial_uploads: bool = False  # a broken upload leaves half a file, so upload to a part name first
     extra: dict = field(default_factory=dict)
 
 

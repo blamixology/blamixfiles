@@ -18,6 +18,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Callable
 
 from .engine import Job, TransferEngine
+from .partial import is_part
 from .vfs import Backend, Cancelled, Entry
 
 UPLOAD, DOWNLOAD = "upload", "download"
@@ -96,6 +97,8 @@ class Plan:
 
 # ------------------------------------------------------------------ scanning
 def excluded(rel: str, name: str, patterns: list[str]) -> bool:
+    if is_part(name):                  # unfinished transfers are never synced (or deleted by one)
+        return True
     for p in patterns:
         p = p.strip().rstrip("/")
         if not p:

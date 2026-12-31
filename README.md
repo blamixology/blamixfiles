@@ -103,6 +103,8 @@ else changed the file meanwhile. On 2FA SSH servers you enter the code once; tra
   (never on wrong passwords), cancel, pause, an "if the file exists" policy (ask, overwrite, if newer,
   resume, skip), timestamps preserved; reorder waiting transfers (move to the top, up, down, bottom);
   unfinished transfers are offered again after a restart or crash
+- **No half files under the real name:** a transfer is written to `….blamixfiles-part` and renamed when
+  complete (SFTP, SCP, FTP/FTPS, SMB and downloads), and resuming starts over if the source changed meanwhile
 - **Server to server:** right-click → *Copy to another server…* (or to another folder on the same one)
 - **Speed limits** for all transfers and per server, and a plain-text **transfer log**
   (View → Transfer log…, `blamixfiles log`)

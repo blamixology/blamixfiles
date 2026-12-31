@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import itertools
 import os
+import shutil
+import stat as statmod
 import threading
 import time
 import uuid
@@ -19,6 +21,7 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from .errors import friendly, is_connection_error
+from .partial import is_part, part_name
 from .ratelimit import TokenBucket
 from .vfs import Backend, BackendError, Cancelled, Entry
 
@@ -35,6 +38,10 @@ QUEUED, RUNNING, DONE, FAILED, SKIPPED, CANCELLED = (
 FINISHED = (DONE, FAILED, SKIPPED, CANCELLED)
 
 _ids = itertools.count(1)
+
+# an existing file this much older than the source is an older version, not the start of it
+# (generous: FTP listings only give minutes)
+STALE_AFTER = 90.0
 
 _WIN_BAD = set('<>:"|?*')
 _WIN_RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
@@ -78,6 +85,7 @@ class Job:
     make_parents: bool = False    # create missing parent folders first (sync jobs)
     verified: str = ""            # "sha256"/"md5" when checked, "unsupported", or "" (not checked)
     dst_site: object = None       # relay (server -> server) jobs: where the copy goes
+    partial: bool = False         # an earlier attempt may have left a part file to continue
 
     @property
     def name(self) -> str:
@@ -448,6 +456,8 @@ class TransferEngine:
             b.makedirs(job.dst)
             with os.scandir(job.src) as it:
                 for d in sorted(it, key=lambda x: (not x.is_dir(), x.name.lower())):
+                    if is_part(d.name):
+                        continue
                     try:
                         st = d.stat()
                     except OSError:
@@ -458,7 +468,7 @@ class TransferEngine:
         else:
             os.makedirs(job.dst, exist_ok=True)
             for e in sorted(b.list(job.src), key=lambda x: (not x.is_dir, x.name.lower())):
-                if e.is_link and e.is_dir:
+                if (e.is_link and e.is_dir) or is_part(e.name):
                     continue   # don't follow remote folder links (loops)
                 try:
                     local = os.path.join(job.dst, safe_local_name(e.name))
@@ -477,7 +487,7 @@ class TransferEngine:
         dst.makedirs(job.dst)
         children = []
         for e in sorted(src.list(job.src), key=lambda x: (not x.is_dir, x.name.lower())):
-            if e.is_link and e.is_dir:
+            if (e.is_link and e.is_dir) or is_part(e.name):
                 continue
             children.append(Job("relay", job.site, e.path, dst.join(job.dst, e.name), is_dir=e.is_dir,
                                 size=e.size, mtime=e.mtime, policy=job.policy, dst_site=job.dst_site))
@@ -596,16 +606,58 @@ class TransferEngine:
             if parent not in ("", "/") and b.stat(parent) is None:
                 b.makedirs(parent)
         job.size, job.mtime = st.st_size, st.st_mtime
-        offset = self._decide(job, st.st_size, st.st_mtime, b.stat(job.dst))
-        if offset is None:
-            job.status = SKIPPED
-            return
-        if offset and not b.caps.resume:
-            offset = 0
+        existing = b.stat(job.dst)
+        part = ""
+        # backends whose uploads are all-or-nothing need no part file; a link is written through
+        if b.caps.partial_uploads and b.caps.rename and not (existing is not None and existing.is_link):
+            part = b.join(b.parent(job.dst), part_name(b.basename(job.dst), st.st_size, st.st_mtime))
+        # (only ask the server for a part file when one can be there: it costs a round trip)
+        policy = job.policy or self._batch_policy or self.policy
+        have = b.stat(part) if part and (job.partial or policy == "resume") else None
+        if have is not None and not have.is_dir and have.size <= st.st_size:
+            # a part left by another transfer doesn't answer "may I replace the target?"
+            if not job.partial and existing is not None and self._decide(job, st.st_size, st.st_mtime, existing) is None:
+                job.status = SKIPPED
+                return
+            offset = have.size if b.caps.resume else 0
+        else:
+            offset = self._decide(job, st.st_size, st.st_mtime, existing)
+            if offset is None:
+                job.status = SKIPPED
+                return
+            if offset and (not b.caps.resume or st.st_mtime > existing.mtime + STALE_AFTER):
+                offset = 0
+            if offset and part:            # continue a half file that is under the final name
+                try:
+                    b.rename(job.dst, part)
+                except Exception as e:  # noqa: BLE001
+                    if is_connection_error(e):
+                        raise
+                    part = ""              # no renaming here: append in place
         job.done = job.resumed_from = offset
-        with open(job.src, "rb") as f:
-            f.seek(offset)
-            b.upload(f, job.dst, offset, self._progress(job))
+        job.partial = bool(part)
+        if not part:
+            self._send(job, b, job.dst, offset)
+        else:
+            try:
+                if not (offset and offset == st.st_size):
+                    self._send(job, b, part, offset)
+                self._put_in_place(b, part, job.dst, existing)
+            except Cancelled:
+                raise
+            except Exception as e:  # noqa: BLE001
+                # a dropped connection keeps the part file for the retry. Anything else after a
+                # complete or never-started upload: the server won't let us create or rename files
+                # here, so write the target directly, as far as that is allowed
+                if is_connection_error(e) or not b.connected or 0 < job.done < st.st_size:
+                    raise
+                job.done = job.resumed_from = 0
+                self._send(job, b, job.dst, 0)
+                try:
+                    b.remove(part)
+                except Exception:
+                    pass
+        job.partial = False
         if self.preserve_mtime and b.caps.set_mtime:
             try:
                 b.set_mtime(job.dst, st.st_mtime)
@@ -613,28 +665,89 @@ class TransferEngine:
                 pass
         job.status = DONE
 
+    def _send(self, job: Job, b: Backend, path: str, offset: int) -> None:
+        with open(job.src, "rb") as f:
+            f.seek(offset)
+            b.upload(f, path, offset, self._progress(job))
+
+    @staticmethod
+    def _put_in_place(b: Backend, part: str, dst: str, existing: Entry | None) -> None:
+        """Rename a finished part file over the target, keeping the target's permissions."""
+        if existing is not None and existing.mode is not None and b.caps.chmod:
+            try:
+                b.chmod(part, statmod.S_IMODE(existing.mode))
+            except Exception:
+                pass
+        try:
+            b.rename(part, dst)
+        except Exception as e:  # noqa: BLE001
+            # some FTP servers don't rename over an existing file
+            if is_connection_error(e) or b.stat(dst) is None or b.stat(part) is None:
+                raise
+            b.remove(dst)
+            b.rename(part, dst)
+
     def _download_file(self, job: Job, b: Backend) -> None:
-        local = None
-        if os.path.exists(job.dst):
-            st = os.stat(job.dst)
-            local = Entry(name=os.path.basename(job.dst), path=job.dst, size=st.st_size, mtime=st.st_mtime)
-        offset = self._decide(job, job.size, job.mtime, local)
-        if offset is None:
-            job.status = SKIPPED
-            return
-        job.done = job.resumed_from = offset
         if job.make_parents:
             os.makedirs(os.path.dirname(job.dst), exist_ok=True)
-        # with a download limit, don't let SFTP read the whole file ahead at full speed
-        b.read_ahead = self.limits["download"].rate == 0 and not int(getattr(job.site, "limit_down_kb", 0) or 0)
-        with open(job.dst, "r+b" if offset else "wb") as f:
-            if offset:
-                f.seek(offset)
-                f.truncate()
-            b.download(job.src, f, offset, self._progress(job))
+        dst = os.path.realpath(job.dst) if os.path.islink(job.dst) else job.dst     # write through links
+        folder = os.path.dirname(dst)
+
+        def part_path() -> str:
+            return os.path.join(folder, part_name(os.path.basename(dst), job.size, job.mtime))
+
+        part = part_path()
+        if job.partial or os.path.exists(part):
+            # continuing: ask what the source looks like now (a saved queue can be days old)
+            now = b.stat(job.src)
+            if now is not None:
+                job.size, job.mtime = now.size, now.mtime
+                part = part_path()
+        have = os.path.getsize(part) if os.path.isfile(part) else 0
+        local = None
+        if os.path.exists(dst):
+            st = os.stat(dst)
+            local = Entry(name=os.path.basename(dst), path=dst, size=st.st_size, mtime=st.st_mtime)
+        if 0 < have <= job.size:
+            # a part left by another transfer doesn't answer "may I replace the target?"
+            if not job.partial and local is not None and self._decide(job, job.size, job.mtime, local) is None:
+                job.status = SKIPPED
+                return
+            offset = have
+        else:
+            offset = self._decide(job, job.size, job.mtime, local)
+            if offset is None:
+                job.status = SKIPPED
+                return
+            if offset and job.mtime > local.mtime + STALE_AFTER:
+                offset = 0
+            if offset:                     # continue a half file that is under the final name
+                os.replace(dst, part)
+        job.done = job.resumed_from = offset
+        job.partial = True
+        if not (offset and offset == job.size):
+            # with a download limit, don't let SFTP read the whole file ahead at full speed
+            b.read_ahead = self.limits["download"].rate == 0 and not int(getattr(job.site, "limit_down_kb", 0) or 0)
+            with open(part, "r+b" if offset else "wb") as f:
+                if offset:
+                    f.seek(offset)
+                    f.truncate()
+                b.download(job.src, f, offset, self._progress(job))
+                written = f.tell()
+            if written < job.size:         # ended early without an error: not complete
+                now = b.stat(job.src)
+                if now is not None and now.size > written:
+                    raise ConnectionError(f"The download stopped after {written} of {now.size} bytes")
+        if os.path.isfile(dst):
+            try:
+                shutil.copymode(dst, part)
+            except OSError:
+                pass
+        os.replace(part, dst)
+        job.partial = False
         if self.preserve_mtime and job.mtime:
             try:
-                os.utime(job.dst, (job.mtime, job.mtime))
+                os.utime(dst, (job.mtime, job.mtime))
             except OSError:
                 pass
         job.status = DONE
