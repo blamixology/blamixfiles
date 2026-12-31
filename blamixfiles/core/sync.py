@@ -3,14 +3,18 @@
 Safety rules:
 - Nothing is deleted unless the plan was made in *mirror* mode, and every delete is a
   visible line in the plan.
-- Two-way sync only copies (new files, and the newer copy of changed files). Without a
-  history of previous syncs a missing file could mean "new here" or "deleted there", so
-  two-way never deletes; files changed on both sides with the same timestamp are shown
-  as conflicts and left alone.
+- Without a history of previous syncs a missing file could mean "new here" or "deleted
+  there", so two-way then only copies (new files, and the newer copy of changed files).
+- A saved two-way profile remembers what both sides looked like (syncstate.py). It can
+  then propose a delete, but only of a file that is unchanged since the two sides last
+  matched; folders are removed only once empty; and a side that suddenly lists nothing
+  is never taken to mean "delete everything".
+- Files changed on both sides are conflicts, left alone unless the user picks "keep both".
 - Timestamps are compared with a tolerance (FTP servers often report minutes only).
 """
 from __future__ import annotations
 
+import datetime
 import fnmatch
 import os
 import posixpath
@@ -21,6 +25,7 @@ from .engine import DONE, Job, TransferEngine
 from .errors import friendly
 from .links import FOLLOW, RECREATE, SKIP, loops, portable
 from .partial import is_part
+from .syncstate import State
 from .vfs import Backend, Cancelled, Entry
 
 UPLOAD, DOWNLOAD = "upload", "download"
@@ -60,6 +65,14 @@ class Action:
     remote: Entry | None = None
     reason: str = ""
     enabled: bool = True
+    keep_both: bool = False          # conflicts only: keep the local copy under another name
+    propagated: bool = False         # a delete that follows one made on the other side
+
+    @property
+    def can_keep_both(self) -> bool:
+        return (self.kind == CONFLICT and self.local is not None and self.remote is not None
+                and not (self.local.is_dir or self.remote.is_dir
+                         or self.local.is_link or self.remote.is_link))
 
     @property
     def size(self) -> int:
@@ -78,6 +91,18 @@ class Plan:
     unverifiable: int = 0                            # the server couldn't hash these
     scanned_local: int = 0
     scanned_remote: int = 0
+    note: str = ""
+    state: State | None = None       # set for a saved profile
+    local_seen: dict[str, Entry] = field(default_factory=dict)
+    remote_seen: dict[str, Entry] = field(default_factory=dict)
+    hashes: dict[str, list] = field(default_factory=dict)      # rel -> [algo, digest] of equal content
+
+    @property
+    def history(self) -> dict[str, dict] | None:
+        return self.state.items if self.state and self.options.direction == "both" else None
+
+    def has_work(self) -> bool:
+        return any(a.kind != CONFLICT or a.keep_both for a in self.actions)
 
     def counts(self) -> dict[str, int]:
         out: dict[str, int] = {}
@@ -95,7 +120,7 @@ class Plan:
         text = (", ".join(parts) or "Nothing to do") + f"; {self.unchanged} unchanged"
         if self.unverifiable:
             text += f" ({self.unverifiable} compared by size only: the server can't compute checksums)"
-        return text
+        return text + (f". {self.note}" if self.note else "")
 
 
 # ------------------------------------------------------------------ scanning
@@ -137,15 +162,62 @@ def scan(b: Backend, root: str, excludes: list[str], progress: ProgressFn | None
 
 
 # ------------------------------------------------------------------ comparing
+def _changed(e: Entry, snap: list, opt: SyncOptions, local: bool) -> bool:
+    """Has this side's file changed since it was recorded? `snap` is [size, mtime, is_link]."""
+    size, mtime, link = snap
+    if e.is_link != link or e.size != size:
+        return True
+    tol = min(opt.tolerance, 2.0) if local else opt.tolerance   # this computer keeps exact times
+    return opt.compare != "size" and abs(e.mtime - mtime) > tol
+
+
+def _hidden(rel: str, side: dict[str, Entry], local: bool) -> bool:
+    """True when `rel` is missing on a side only because the scan couldn't look there: a parent
+    is a link or a file on that side."""
+    parts = rel.split("/")
+    for i in range(1, len(parts)):
+        e = side.get("/".join(parts[:i]))
+        if e is not None and (not e.is_dir or e.is_link or (local and loops(e.path))):
+            return True
+    return False
+
+
+def _with_history(rel: str, lo: Entry, re_: Entry, rec: dict | None, opt: SyncOptions) -> Action | None:
+    """Two-way rules for a file present on both sides of a synced profile (None = in step)."""
+    if rec is not None and not rec["dir"]:
+        here = _changed(lo, rec["l"], opt, True)
+        there = _changed(re_, rec["r"], opt, False)
+        if not here and not there:
+            return None
+        if here != there:
+            return Action(UPLOAD if here else DOWNLOAD, rel, False, lo, re_,
+                          "changed here" if here else "changed on the server")
+    if lo.size == re_.size and (opt.compare == "size" or abs(lo.mtime - re_.mtime) <= opt.tolerance):
+        return None
+    return Action(CONFLICT, rel, False, lo, re_,
+                  "changed on both sides" if rec else "new on both sides, and different")
+
+
 def compare(local: dict[str, Entry], remote: dict[str, Entry], local_root: str, remote_root: str,
-            opt: SyncOptions) -> Plan:
+            opt: SyncOptions, state: State | None = None) -> Plan:
     """Rules for a file on both sides (tol = opt.tolerance):
     - size differs -> copy from the source side (two-way: from the newer side)
     - same size, source newer by more than tol -> copy (mtime mode only)
     - same size, target newer -> unchanged: that's what an earlier upload looks like on
       servers that can't keep the original time, so we don't re-send every file each run
+
+    With the history of a two-way profile (`state`), a file changed on one side goes to the
+    other, and one deleted on one side is deleted on the other if it hasn't changed since.
     """
-    plan = Plan(local_root, remote_root, opt, scanned_local=len(local), scanned_remote=len(remote))
+    plan = Plan(local_root, remote_root, opt, scanned_local=len(local), scanned_remote=len(remote),
+                state=state, local_seen=local, remote_seen=remote)
+    history = plan.history
+    deletes_allowed = True
+    if history and not (local and remote):
+        deletes_allowed = False
+        plan.note = ("One side is empty, so nothing is taken as deleted: check that the folder "
+                     "is the right one")
+    gone_dirs: list[tuple[str, Entry, Entry]] = []
     acts: list[Action] = []
     up = opt.direction in (UPLOAD, "both")
     down = opt.direction in (DOWNLOAD, "both")
@@ -155,6 +227,21 @@ def compare(local: dict[str, Entry], remote: dict[str, Entry], local_root: str, 
         linked = bool((lo and lo.is_link) or (re_ and re_.is_link))
         if linked and opt.links == SKIP:
             continue                          # left alone on both sides: not copied, not deleted
+        rec = history.get(rel) if history is not None else None
+        if rec is not None and deletes_allowed and not (lo and re_):
+            one = lo or re_
+            missing_hidden = _hidden(rel, remote if lo else local, not lo)
+            if rec["dir"] == one.is_dir and not missing_hidden:
+                if one.is_dir:
+                    gone_dirs.append((rel, lo, re_))      # decided once its contents are
+                elif _changed(one, rec["l" if lo else "r"], opt, lo is not None):
+                    acts.append(Action(UPLOAD if lo else DOWNLOAD, rel, False, lo, re_,
+                                       "changed here, deleted on the server" if lo else
+                                       "changed on the server, deleted here"))
+                else:
+                    acts.append(Action(DELETE_LOCAL if lo else DELETE_REMOTE, rel, False, lo, re_,
+                                       "deleted on the server" if lo else "deleted here", propagated=True))
+                continue
         if linked and opt.links == RECREATE:
             if lo and re_:
                 if lo.is_link and re_.is_link and portable(lo.link_target) == portable(re_.link_target):
@@ -181,6 +268,13 @@ def compare(local: dict[str, Entry], remote: dict[str, Entry], local_root: str, 
             if opt.compare == "checksum" and lo.size == re_.size:
                 plan.unchanged += 1               # until the hashes say otherwise
                 plan.to_check.append((rel, lo, re_))
+                continue
+            if history is not None:
+                action = _with_history(rel, lo, re_, rec, opt)
+                if action is None:
+                    plan.unchanged += 1
+                else:
+                    acts.append(action)
                 continue
             by_time = opt.compare == "mtime"
             local_newer = by_time and lo.mtime > re_.mtime + tol
@@ -213,8 +307,25 @@ def compare(local: dict[str, Entry], remote: dict[str, Entry], local_root: str, 
                                    "only on the server"))
             elif opt.mirror:
                 acts.append(Action(DELETE_REMOTE, rel, re_.is_dir, None, re_, "not here"))
-    plan.actions = _collapse_deletes(acts)
+    if gone_dirs:
+        _settle_folders(gone_dirs, acts, local, remote)
+        acts.sort(key=lambda a: (a.rel.count("/"), a.rel.lower()))
+    plan.actions = acts if opt.direction == "both" else _collapse_deletes(acts)
     return plan
+
+
+def _settle_folders(gone: list, acts: list[Action], local: dict, remote: dict) -> None:
+    """A folder deleted on one side goes on the other only if everything in it goes too."""
+    deleted = {a.rel for a in acts if a.propagated}
+    everything = set(local) | set(remote)
+    for rel, lo, re_ in sorted(gone, key=lambda g: -g[0].count("/")):
+        if all(r in deleted for r in everything if r.startswith(rel + "/")):
+            deleted.add(rel)
+            acts.append(Action(DELETE_LOCAL if lo else DELETE_REMOTE, rel, True, lo, re_,
+                               "deleted on the server" if lo else "deleted here", propagated=True))
+        else:
+            acts.append(Action(MKDIR_REMOTE if lo else MKDIR_LOCAL, rel, True, lo, re_,
+                               "still has new or changed files"))
 
 
 def resolve_checksums(plan: Plan, local: Backend, remote: Backend,
@@ -232,12 +343,31 @@ def resolve_checksums(plan: Plan, local: Backend, remote: Backend,
         r = remote.checksum(re_.path)
         if r is None:
             plan.unverifiable += 1
+            if plan.history is not None:          # size and time decide, as without checksums
+                action = _with_history(rel, lo, re_, plan.history.get(rel), opt)
+                if action is not None:
+                    plan.unchanged -= 1
+                    plan.actions.append(action)
             continue
         algo, rh = r
-        if local_hash(lo.path, algo, should_stop) == rh.lower():
+        rh = rh.lower()
+        lh = local_hash(lo.path, algo, should_stop)
+        if lh == rh:
+            plan.hashes[rel] = [algo, rh]
             continue
         plan.unchanged -= 1
-        if opt.direction == UPLOAD:
+        history = plan.history
+        if history is not None:
+            rec = history.get(rel)
+            here = there = True
+            if rec is not None and not rec["dir"]:
+                if rec.get("hash") and rec["hash"][0] == algo:
+                    here, there = lh != rec["hash"][1], rh != rec["hash"][1]
+                else:
+                    here = _changed(lo, rec["l"], opt, True)
+                    there = _changed(re_, rec["r"], opt, False)
+            kind = UPLOAD if here and not there else DOWNLOAD if there and not here else CONFLICT
+        elif opt.direction == UPLOAD:
             kind = UPLOAD
         elif opt.direction == DOWNLOAD:
             kind = DOWNLOAD
@@ -279,6 +409,7 @@ def apply(plan: Plan, site, engine: TransferEngine, remote: Backend, local: Back
     call finish() with these jobs once they have all ended. `remote`/`local` are connected
     backends used for the folders (transfers use the engine's own connections)."""
     enabled = [a for a in plan.actions if a.enabled]
+    enabled += _split_conflicts(plan, [a for a in enabled if a.keep_both and a.can_keep_both])
     for a in enabled:                       # folders first, parents before children
         if a.kind == MKDIR_REMOTE:
             remote.makedirs(remote_path(plan.remote_root, a.rel))
@@ -301,12 +432,45 @@ def apply(plan: Plan, site, engine: TransferEngine, remote: Backend, local: Back
     return jobs
 
 
+def _conflict_name(rel: str, taken: set[str]) -> str:
+    folder, name = posixpath.split(rel)
+    stem, ext = posixpath.splitext(name)
+    day = datetime.date.today().isoformat()
+    n = 1
+    while True:
+        new = posixpath.join(folder, f"{stem} (conflict {day}{f' {n}' if n > 1 else ''}){ext}")
+        if new.casefold() not in taken:
+            return new
+        n += 1
+
+
+def _split_conflicts(plan: Plan, conflicts: list[Action]) -> list[Action]:
+    """"Keep both": rename the local copy, then upload it under its new name and download the
+    server's copy under the old one."""
+    if not conflicts or plan.options.direction != "both":
+        return []
+    taken = {r.casefold() for r in (*plan.local_seen, *plan.remote_seen)}
+    if plan.history is not None:
+        # forget them first: if a transfer fails, the missing local name must not read as "deleted"
+        dropped = {a.rel for a in conflicts}
+        plan.state.save({r: v for r, v in plan.history.items() if r not in dropped})
+    out = []
+    for a in conflicts:
+        new = _conflict_name(a.rel, taken)
+        taken.add(new.casefold())
+        os.replace(local_path(plan.local_root, a.rel), local_path(plan.local_root, new))
+        out.append(Action(UPLOAD, new, False, a.local, None, "the copy from this computer"))
+        out.append(Action(DOWNLOAD, a.rel, False, None, a.remote, "the copy from the server"))
+    return out
+
+
 @dataclass
 class Cleanup:
     """What finish() did with the plan's deletes."""
     deleted: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     skipped: str = ""                       # why nothing was deleted ("" = the deletes ran)
+    history_error: str = ""                 # the profile's sync history couldn't be updated
 
     def summary(self) -> str:
         if self.skipped:
@@ -322,7 +486,90 @@ def pending_deletes(plan: Plan) -> list[Action]:
 
 
 def finish(plan: Plan, jobs: list[Job], site, connector: Callable[[object], Backend], local: Backend) -> Cleanup:
-    """Run the plan's deletes, but only if every transfer of the plan succeeded: a mirror must
+    """Run the plan's deletes, then record what is in step now (for a saved profile)."""
+    out = _delete(plan, jobs, site, connector, local)
+    try:
+        remember(plan, jobs, site, connector, local, out.deleted)
+    except Exception as e:  # noqa: BLE001 (the sync itself is done)
+        out.history_error = f"The sync history wasn't saved: {friendly(e)}"
+    return out
+
+
+def _listed(b: Backend, path: str, cache: dict) -> Entry | None:
+    """`path` as a folder listing shows it now (the same view the scan compares)."""
+    parent = b.parent(path)
+    if parent not in cache:
+        cache[parent] = {e.name: e for e in b.list(parent)}
+    return cache[parent].get(b.basename(path))
+
+
+def remember(plan: Plan, jobs: list[Job], site, connector: Callable[[object], Backend], local: Backend,
+             deleted: list[str] = ()) -> None:
+    """Store what both sides of a saved two-way profile look like where they are in step. Anything
+    that failed, was unticked or is in conflict keeps its earlier record. A one-way sync of the
+    profile drops the history instead, so it can't turn into deletes later."""
+    state = plan.state
+    if state is None:
+        return
+    if plan.options.direction != "both":
+        state.path.unlink(missing_ok=True)
+        state.items = None
+        return
+    lo_seen, re_seen = plan.local_seen, plan.remote_seen
+    old = state.items or {}
+    items = {r: v for r, v in old.items() if r in lo_seen or r in re_seen}
+
+    def snap(e: Entry) -> list:
+        return [e.size, e.mtime, e.is_link]
+
+    def record(rel: str, lo: Entry, re_: Entry) -> None:
+        if lo.is_dir != re_.is_dir:
+            return
+        items[rel] = {"dir": lo.is_dir, "l": snap(lo), "r": snap(re_)}
+        if rel in plan.hashes:
+            items[rel]["hash"] = plan.hashes[rel]
+
+    acted = {a.rel for a in plan.actions}
+    for rel in lo_seen.keys() & re_seen.keys():
+        if rel not in acted:
+            record(rel, lo_seen[rel], re_seen[rel])
+
+    done = {(j.kind, j.dst) for j in jobs if j.status == DONE}
+    local_base = local_path(plan.local_root, "x")[:-1]          # what every job path starts with
+    remote_base = remote_path(plan.remote_root, "x")[:-1]
+    listed_local: dict = {}
+    listed_remote: dict = {}
+    remote = None
+    try:
+        for direction, dst in done:
+            if direction == UPLOAD:
+                rel = dst[len(remote_base):]
+            else:
+                rel = dst[len(local_base):].replace(os.sep, "/")
+            remote = remote or connector(site)
+            lo = lo_seen.get(rel) if direction == UPLOAD else None
+            re_ = re_seen.get(rel) if direction == DOWNLOAD else None
+            lo = lo or _listed(local, local_path(plan.local_root, rel), listed_local)
+            re_ = re_ or _listed(remote, remote_path(plan.remote_root, rel), listed_remote)
+            if lo and re_:
+                record(rel, lo, re_)
+    finally:
+        if remote is not None:
+            try:
+                remote.close()
+            except Exception:
+                pass
+    for a in plan.actions:                  # folders that now exist on both sides
+        if a.enabled and a.kind in (MKDIR_REMOTE, MKDIR_LOCAL):
+            e = a.local or a.remote
+            items[a.rel] = {"dir": True, "l": snap(e), "r": snap(e)}
+    for rel in deleted:
+        items.pop(rel, None)
+    state.save(items)
+
+
+def _delete(plan: Plan, jobs: list[Job], site, connector: Callable[[object], Backend], local: Backend) -> Cleanup:
+    """The plan's deletes, run only if every transfer of the plan succeeded: a mirror must
     not remove the old files when their replacements didn't arrive.
 
     Connects with `connector(site)` (the transfers may have outlived the scan's connection)."""
@@ -342,6 +589,7 @@ def finish(plan: Plan, jobs: list[Job], site, connector: Callable[[object], Back
             parts = a.rel.split("/")
             written.update("/".join(parts[:i + 1]).casefold() for i in range(len(parts)))
     remote = None
+    listed: dict = {}
     try:
         for a in reversed(deletes):         # deepest first
             try:
@@ -352,8 +600,15 @@ def finish(plan: Plan, jobs: list[Job], site, connector: Callable[[object], Back
                     b, p, entry = local, local_path(plan.local_root, a.rel), a.local
                 if a.rel.casefold() in written and _same_file(b, p):
                     continue
+                if a.propagated and not a.is_dir:       # it may have changed during the transfers
+                    now = _listed(b, p, listed)
+                    if now is not None and _changed(now, [entry.size, entry.mtime, entry.is_link],
+                                                    plan.options, a.kind == DELETE_LOCAL):
+                        out.errors.append(f"{a.rel}: changed since the compare, so it was kept")
+                        continue
                 if a.is_dir and not entry.is_link:
-                    b.remove_tree(p)
+                    # following a delete from the other side never takes files the sync didn't see
+                    b.rmdir(p) if a.propagated else b.remove_tree(p)
                 else:
                     b.remove(p)
                 out.deleted.append(a.rel)

@@ -806,6 +806,8 @@ class MainWindow(QMainWindow):
                 problem = bool(cleanup.skipped or cleanup.errors)
                 if cleanup.deleted or problem:
                     on_ui(lambda: (self.show_message(f"Sync: {cleanup.summary()}", problem), refresh()))
+                if cleanup.history_error:
+                    on_ui(lambda: self.show_message(cleanup.history_error, True))
                 if hooks is None:
                     return
                 name, command, webhook, info = hooks

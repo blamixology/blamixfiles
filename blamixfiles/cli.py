@@ -427,6 +427,8 @@ def _run(jobs_fn, policy: str, quiet: bool, limit_kb: int = 0, verify: bool = Fa
                     print(f"✔ deleted {rel}")
             for problem in ([cleanup.skipped] if cleanup.skipped else cleanup.errors):
                 print(f"✖ {problem}", file=sys.stderr)
+            if cleanup.history_error:
+                print(f"✖ {cleanup.history_error}", file=sys.stderr)
         extra = dict(extra or {}, deleted=cleanup.deleted, delete_errors=cleanup.errors,
                      deletes_skipped=cleanup.skipped)
     bad_cleanup = cleanup is not None and bool(cleanup.errors or cleanup.skipped)
@@ -581,6 +583,8 @@ def cmd_profiles(a) -> int:
 def cmd_sync(a) -> int:
     from .core import sync as S
     from .core.backends.local import LocalBackend
+    from .core.syncstate import State
+    prof = None
     if a.remote is None:                       # a saved profile
         prof_d = store().find_profile(a.source)
         if prof_d is None:
@@ -620,24 +624,38 @@ def cmd_sync(a) -> int:
         rem = S.scan(b, remote_root, opt.excludes)
         if opt.links == "recreate" and not b.caps.symlinks:
             opt.links = "follow"              # this server has no links
-        plan = S.compare(loc, rem, os.path.abspath(local_root), remote_root, opt)
+        state = State(prof.name, site.id, local_root, remote_root) if prof else None
+        plan = S.compare(loc, rem, os.path.abspath(local_root), remote_root, opt, state)
         if plan.to_check:
             S.resolve_checksums(plan, LocalBackend(), b)
+        if a.keep_both:
+            if opt.direction != "both":
+                raise UsageError("--keep-both is for two-way syncs (--direction both)")
+            for x in plan.actions:
+                x.keep_both = x.can_keep_both
+
+        def label(x) -> str:
+            return "Conflict (keep both)" if x.keep_both else S.ACTION_LABELS[x.kind]
+
+        def nothing_to_do() -> int:
+            if not a.dry_run:
+                S.remember(plan, [], site, None, LocalBackend())
+            return 0
         doc = {"summary": plan.summary(), "actions": [
             {"action": x.kind, "path": x.rel, "dir": x.is_dir, "reason": x.reason, "bytes": x.size}
             for x in plan.actions]}
-        if a.json and (a.dry_run or not any(x.kind != S.CONFLICT for x in plan.actions)):
+        if a.json and (a.dry_run or not plan.has_work()):
             print(json.dumps(doc, indent=2))
-            return 0
+            return nothing_to_do()
         if a.json:
             pass                                    # printed once, with the result, after the run
         elif not a.quiet or a.dry_run:
             for x in plan.actions:
-                print(f"{S.ACTION_LABELS[x.kind]:24} {x.rel}{'/' if x.is_dir else ''}   ({x.reason})")
+                print(f"{label(x):24} {x.rel}{'/' if x.is_dir else ''}   ({x.reason})")
             print(plan.summary() + (f", {plan.transfer_bytes() / 1e6:.1f} MB to transfer"
                                     if plan.transfer_bytes() else ""))
-        if a.dry_run or not any(x.kind != S.CONFLICT for x in plan.actions):
-            return 0
+        if a.dry_run or not plan.has_work():
+            return nothing_to_do()
         deletes = [x for x in plan.actions if x.kind in S.DELETES]
         if deletes and not a.yes:
             if not sys.stdin.isatty():
@@ -782,6 +800,8 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--exclude", action="append", metavar="PATTERN", help="skip matching names/paths")
     p.add_argument("--dry-run", action="store_true", help="show the plan, change nothing")
     p.add_argument("--yes", action="store_true", help="allow deletes without asking")
+    p.add_argument("--keep-both", action="store_true",
+                   help="two-way: for files changed on both sides, keep the local copy under a new name")
     p.add_argument("--json", action="store_true", help="print the plan (and, when it runs, the result) as JSON")
     p.add_argument("--limit", type=int, default=0, metavar="KB/s")
     p.add_argument("--verify", action="store_true", help="compare checksums after each file")

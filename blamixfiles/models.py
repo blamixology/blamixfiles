@@ -185,6 +185,8 @@ class Store:
 
     def delete_profile(self, name: str) -> None:
         self.sync_profiles = [p for p in self.sync_profiles if p["name"].lower() != name.lower()]
+        from .core.syncstate import forget
+        forget(name)
         self.save()
 
     def touch(self, site_id: str) -> None:

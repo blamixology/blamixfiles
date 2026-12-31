@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog, QHBo
 
 from ..core import sync as S
 from ..core.links import MODES
+from ..core.syncstate import State
 from ..core.backends.local import LocalBackend
 from .bridge import on_ui
 from .fmt import human_size, human_time
@@ -164,8 +165,11 @@ class SyncDialog(QDialog):
         both = self.dir_group.checkedButton().property("key") == "both"
         self.mirror.setEnabled(not both)
         if both:
-            self.mirror.setToolTip("Two-way sync never deletes: without a sync history a missing "
-                                   "file could mean 'new' or 'deleted'.")
+            self.mirror.setToolTip("Two-way sync has no mirror mode. A saved profile remembers each run, "
+                                   "so a file deleted on one side is deleted on the other.")
+        else:
+            self.mirror.setToolTip("Also delete files that don't exist on the source side. "
+                                   "Every delete is listed below before anything happens.")
         self._invalidate()
 
     def _invalidate(self) -> None:
@@ -190,6 +194,7 @@ class SyncDialog(QDialog):
         self.tree.clear()
         self.summary.setText("Scanning …")
         stop = lambda: self._cancel  # noqa: E731
+        saved = self._saved_profile(local_root, remote_root)
 
         def progress(side):
             def cb(folder):
@@ -214,11 +219,18 @@ class SyncDialog(QDialog):
                 raise local_result["e"]
             if opt.links == "recreate" and not b.caps.symlinks:
                 opt.links = "follow"              # this server has no links
-            plan = S.compare(local_result["v"], remote, local_root, remote_root, opt)
+            state = State(saved, self.site.id, local_root, remote_root) if saved else None
+            plan = S.compare(local_result["v"], remote, local_root, remote_root, opt, state)
             if plan.to_check:
                 S.resolve_checksums(plan, LocalBackend(), b, progress("both sides"), stop)
             return plan
         self.tab.remote_session.run(scan_remote, self._compared, self._failed)
+
+    def _saved_profile(self, local_root: str, remote_root: str) -> str:
+        """The profile name, if these folders are the ones it was saved with (else it has no history)."""
+        p = self.win.store.find_profile(self.profile_name) if self.profile_name else None
+        same = p and (p["site_id"], p["local_dir"], p["remote_dir"]) == (self.site.id, local_root, remote_root)
+        return p["name"] if same else ""
 
     def _failed(self, msg: str) -> None:
         self._busy = False
@@ -236,7 +248,13 @@ class SyncDialog(QDialog):
             it.setData(0, Qt.UserRole, a)
             it.setIcon(0, icon(ICONS[a.kind], kind_color(a.kind), 16))
             it.setForeground(0, QColor(kind_color(a.kind)))
-            if a.kind == S.CONFLICT:
+            if a.kind == S.CONFLICT and a.can_keep_both and plan.options.direction == "both":
+                a.enabled = False
+                it.setText(0, "Conflict: keep both?")
+                it.setToolTip(0, "Tick to keep both: the copy here is renamed “(conflict date)”, "
+                                 "and each side gets both files.")
+                it.setCheckState(0, Qt.Unchecked)
+            elif a.kind == S.CONFLICT:
                 a.enabled = False
                 it.setFlags(it.flags() & ~Qt.ItemIsUserCheckable)
             else:
@@ -244,6 +262,11 @@ class SyncDialog(QDialog):
             self.tree.addTopLevelItem(it)
         self.tree.blockSignals(False)
         self._update_summary()
+        if plan.state and plan.options.direction == "both" and not any(a.kind != S.CONFLICT for a in plan.actions):
+            try:                      # already in step: that is what the next run compares against
+                S.remember(plan, [], self.site, None, LocalBackend())
+            except Exception as e:  # noqa: BLE001
+                self.win.show_message(f"The sync history wasn't saved: {e}", True)
 
     @staticmethod
     def _describe(e) -> str:
@@ -261,6 +284,8 @@ class SyncDialog(QDialog):
             a = it.data(0, Qt.UserRole)
             if a.kind != S.CONFLICT:
                 a.enabled = it.checkState(0) == Qt.Checked
+            elif it.flags() & Qt.ItemIsUserCheckable:
+                a.enabled = a.keep_both = it.checkState(0) == Qt.Checked
         p = self.plan
         text = p.summary()
         size = p.transfer_bytes()
@@ -276,10 +301,13 @@ class SyncDialog(QDialog):
             return
         deletes = [a for a in p.actions if a.enabled and a.kind in S.DELETES]
         if deletes:
-            where = "on the server" if deletes[0].kind == S.DELETE_REMOTE else "on this computer"
+            there = sum(a.kind == S.DELETE_REMOTE for a in deletes)
+            here = len(deletes) - there
+            where = ("on the server" if not here else "on this computer" if not there
+                     else f"({there} on the server, {here} on this computer)")
             sample = "\n".join("  " + a.rel for a in deletes[:8]) + ("\n  …" if len(deletes) > 8 else "")
             warn = (f"\n\n{self.site.label} is a PRODUCTION server." if self.site.production
-                    and deletes[0].kind == S.DELETE_REMOTE else "")
+                    and there else "")
             if QMessageBox.warning(self, "Delete files?",
                                    f"This deletes {len(deletes)} item(s) {where}:\n\n{sample}{warn}\n\n"
                                    "They are deleted after all transfers have succeeded. "
@@ -289,6 +317,10 @@ class SyncDialog(QDialog):
         self.apply_btn.setEnabled(False)
         self.summary.setText("Applying …")
         site = self.site
+        if p.state is None:           # saved as a profile after the compare: remember this run too
+            saved = self._saved_profile(p.local_root, p.remote_root)
+            if saved:
+                p.state = State(saved, site.id, p.local_root, p.remote_root)
 
         def run(b):
             return S.apply(p, site, self.win.engine, b, LocalBackend())
@@ -314,7 +346,7 @@ class SyncDialog(QDialog):
                 tab.remote.refresh()
             except RuntimeError:          # the tab was closed meanwhile
                 pass
-        if deletes or (n and hooks):
+        if deletes or (n and hooks) or self.plan.state:
             self.win.after_sync(self.plan, self.site, jobs, hooks, refresh)
         refresh()
         self.accept()

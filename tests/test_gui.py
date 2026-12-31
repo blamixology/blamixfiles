@@ -816,3 +816,53 @@ def test_delete_shows_progress_can_stop_and_reports_failures(app, tmp_path, monk
             win.engine.cancel()
             tab.close()
             win.engine.shutdown()
+
+
+def test_two_way_profile_remembers(app, window, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    from blamixfiles.core.sync import SyncOptions, SyncProfile
+    from blamixfiles.ui.sync_dialog import SyncDialog
+    monkeypatch.setenv("BLAMIXFILES_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: QMessageBox.Yes))
+    local, root = tmp_path / "L", tmp_path / "srv"
+    local.mkdir()
+    (root / "www").mkdir(parents=True)
+    (local / "keep.txt").write_text("k")
+    (local / "gone.txt").write_text("g")
+    (local / "both.txt").write_text("b")
+    with SFTPTestServer(root) as srv:
+        site = Site(name="web", protocol="sftp", host="127.0.0.1", port=srv.port, username=USER,
+                    password=PASSWORD,
+                    local_dir=str(local), remote_dir="/www")
+        window.store.upsert(site)
+        window.open_site(window.store.sites[site.id])
+        tab = window.site_tabs()[0]
+        assert wait(app, lambda: tab.remote.path == "/www" and tab.local.path == str(local))
+        profile = SyncProfile("Both", site.id, str(local), "/www", SyncOptions(direction="both"))
+        window.store.save_profile(profile.to_dict())
+
+        def compare():
+            dlg = SyncDialog(window, tab, profile, auto_compare=True)
+            assert wait(app, lambda: dlg.plan is not None), dlg.summary.text()
+            return dlg
+
+        compare().apply()
+        assert wait(app, lambda: (root / "www" / "both.txt").exists() and window.engine.pending() == 0)
+        from blamixfiles.core.syncstate import State
+        assert wait(app, lambda: len(State("Both", site.id, str(local), "/www").items or {}) == 3)
+
+        (local / "gone.txt").unlink()
+        (local / "both.txt").write_text("edited here")
+        (root / "www" / "both.txt").write_text("edited on the server")
+        dlg = compare()
+        rows = {dlg.tree.topLevelItem(i).text(1): dlg.tree.topLevelItem(i)
+                for i in range(dlg.tree.topLevelItemCount())}
+        assert rows["gone.txt"].text(0) == "Delete on server"
+        assert rows["both.txt"].text(0) == "Conflict: keep both?"
+        rows["both.txt"].setCheckState(0, Qt.Checked)
+        dlg.apply()
+        assert wait(app, lambda: not (root / "www" / "gone.txt").exists() and window.engine.pending() == 0)
+        assert wait(app, lambda: len(list(local.iterdir())) == 3 and
+                    sorted(p.name for p in local.iterdir()) == sorted(p.name for p in (root / "www").iterdir()))
+        assert (local / "both.txt").read_text() == "edited on the server"

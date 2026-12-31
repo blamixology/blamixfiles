@@ -132,6 +132,10 @@ else changed the file meanwhile. On 2FA SSH servers you enter the code once; tra
   delete, conflicts), untick what you don't want, apply. One-way or both ways, by time and size, size only
   or content; mirror mode deletes extras only when you ask for it, and only after every transfer has succeeded
 - **Profiles:** save a sync and run it again from the Sync menu or `blamixfiles sync "Deploy web"`
+- **Two-way sync that remembers:** a saved *Both ways* profile records each run, so a file deleted on one side
+  is deleted on the other (every delete is listed first) and a change goes the right way. A file changed on both
+  sides is left alone unless you tick it (or pass `--keep-both`), which keeps both under two names. The first run
+  never deletes. **Scheduled and `--yes` runs carry deletes through without asking**
 - **Scheduled syncs:** Sync → *Schedule profile* runs a profile daily or every few hours with the app
   closed (Windows Task Scheduler / cron); *After sync…* runs a command or calls a webhook when it's done
 - **Watch a folder (Ctrl+Shift+W):** save a file locally and it's on the server a second later, with a live

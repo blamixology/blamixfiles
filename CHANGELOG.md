@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Delete shows live progress (items removed, the current one, a Stop button), drops items from the list as they go, and shows a dialog when something can't be deleted; FTP also removes hidden files the server doesn't list.
+- Transfers are written to a `.blamixfiles-part` file and renamed when complete; resume starts over when the source changed; half files are no longer synced.
+- Mirror sync deletes only after all transfers succeeded (nothing is deleted if one failed or was cancelled); a case-only rename no longer risks deleting the new file.
+- When the connection is lost the queue waits for the server (1 hour by default, `--wait-online` on the command line) instead of failing after three tries.
+- Large queues are much faster (20,000 small files over SFTP: 3.4x in the benchmark). Fixed: uploading over a symlink on SFTP replaced the link instead of writing through it.
+- Symbolic links can be followed, skipped or recreated (transfers, sync profiles, `--links`); a folder link that loops no longer uploads forever.
+- Copying within one server is done by the server (SFTP/SCP, S3, WebDAV, Google Drive, Dropbox, OneDrive); new *Duplicate* in the right-click menu. S3 renames of files over 5 GB work now.
+- Server-to-server copies no longer need a temporary file for most targets, respect both sites' speed limits, are verified when checksums are on, and never leave a half file under the final name.
+- New per-site option for SFTP/SCP: send or fetch new folders of many small files as one tar stream. Fixed: SCP sites could get a cut-off folder listing or command output from OpenSSH servers.
+- Two-way sync profiles remember the last run: deletes now propagate (also in scheduled and `--yes` runs; they never did before), one-sided changes go the right way, and files changed on both sides can be kept as two copies (`--keep-both`)
+
 ## 1.2.0 - 2026-10-09
 
 - Editor: Markdown as text, side by side, or the formatted page (from BlamixShell); screenshot (b5f12d9)
@@ -107,12 +118,3 @@ folder watches; SSH key setup (also `keygen` / `copy-id`); diagnostics and crash
 "Open in BlamixShell" for SSH sites (site list and server list right-click; needs BlamixShell 1.17 or newer).
 Editor: Markdown files can be shown as text, side by side with the formatted page, or only the page (like BlamixShell).
 New file… in the file lists (right-click or the toolbar): creates an empty file and opens it in the editor.
-Delete shows live progress (items removed, the current one, a Stop button), drops items from the list as they go, and shows a dialog when something can't be deleted; FTP also removes hidden files the server doesn't list.
-Transfers are written to a `.blamixfiles-part` file and renamed when complete; resume starts over when the source changed; half files are no longer synced.
-Mirror sync deletes only after all transfers succeeded (nothing is deleted if one failed or was cancelled); a case-only rename no longer risks deleting the new file.
-When the connection is lost the queue waits for the server (1 hour by default, `--wait-online` on the command line) instead of failing after three tries.
-Large queues are much faster (20,000 small files over SFTP: 3.4x in the benchmark). Fixed: uploading over a symlink on SFTP replaced the link instead of writing through it.
-Symbolic links can be followed, skipped or recreated (transfers, sync profiles, `--links`); a folder link that loops no longer uploads forever.
-Copying within one server is done by the server (SFTP/SCP, S3, WebDAV, Google Drive, Dropbox, OneDrive); new *Duplicate* in the right-click menu. S3 renames of files over 5 GB work now.
-Server-to-server copies no longer need a temporary file for most targets, respect both sites' speed limits, are verified when checksums are on, and never leave a half file under the final name.
-New per-site option for SFTP/SCP: send or fetch new folders of many small files as one tar stream. Fixed: SCP sites could get a cut-off folder listing or command output from OpenSSH servers.
