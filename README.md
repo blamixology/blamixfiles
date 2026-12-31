@@ -111,6 +111,7 @@ else changed the file meanwhile. On 2FA SSH servers you enter the code once; tra
 - **Disk usage:** right-click a folder for a tree of what takes the space, biggest first with a bar for
   each share, free space where the server says it, and delete from there. `blamixfiles du` shows free
   space too
+- **Languages:** English and Romanian, chosen in *View → Language* (it follows the system until you pick)
 - **In the background:** a notification when the queue finishes or a transfer fails while you're elsewhere,
   progress on the Windows taskbar button (a count on the macOS dock), and a tray icon to pause, limit speed
   or stop a folder watch. Closing the window can leave it running in the tray (asked when a watch is on; or

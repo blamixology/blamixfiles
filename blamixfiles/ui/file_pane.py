@@ -26,9 +26,10 @@ from .fmt import human_size, human_time
 from .folder_tree import FolderTree
 from .session import Session
 from .theme import C, icon
+from .i18n import N_, tr
 
 MIME = "application/x-blamixfiles-entries"
-COLS = ["Name", "Size", "Modified", "Permissions", "Owner"]
+COLS = [N_('Name'), N_('Size'), N_('Modified'), N_('Permissions'), N_('Owner')]
 NAME_MIN = 180
 
 
@@ -97,7 +98,7 @@ class FileTree(QTreeWidget):
         self.pane = pane
         self.setObjectName("Files")
         self.setColumnCount(len(COLS))
-        self.setHeaderLabels(COLS)
+        self.setHeaderLabels([tr(c) for c in COLS])
         self.setRootIsDecorated(False)
         self.setUniformRowHeights(True)
         self.setSortingEnabled(True)
@@ -181,15 +182,14 @@ class FileTree(QTreeWidget):
         self.dropped.emit(payload, target)
 
 
-TRASH = "Recycle Bin" if sys.platform == "win32" else "Trash"
+TRASH = N_('Recycle Bin') if sys.platform == "win32" else N_('Trash')
 
 
 def move_to_trash(path: str) -> None:
     """Into this computer's Recycle Bin / Trash. Never falls back to deleting for good."""
     result = QFile.moveToTrash(path)
     if not (result[0] if isinstance(result, tuple) else result):
-        raise BackendError(f"Couldn't move it to the {TRASH} (some drives have none). "
-                           "Shift+Delete deletes it for good.")
+        raise BackendError(tr("Couldn't move it to the {0} (some drives have none). Shift+Delete deletes it for good.", tr(TRASH)))
 
 
 class FilePane(QWidget):
@@ -228,15 +228,15 @@ class FilePane(QWidget):
             b.clicked.connect(slot)
             bl.addWidget(b)
             return b
-        tb("up", "Parent folder (Backspace)", self.go_up)
-        tb("home", "Home folder", self.go_home)
-        tb("refresh", "Refresh (F5)", self.refresh)
-        tb("file", "New file", self.new_file)
-        tb("folder-plus", "New folder", self.new_folder)
+        tb("up", tr('Parent folder (Backspace)'), self.go_up)
+        tb("home", tr('Home folder'), self.go_home)
+        tb("refresh", tr('Refresh (F5)'), self.refresh)
+        tb("file", tr('New file'), self.new_file)
+        tb("folder-plus", tr('New folder'), self.new_folder)
         self.bookmarks = None              # set by the window (ui.palette.Bookmarks)
         self.bm_btn = QToolButton()
         self.bm_btn.setIcon(icon("star"))
-        self.bm_btn.setToolTip("Bookmarks")
+        self.bm_btn.setToolTip(tr('Bookmarks'))
         self.bm_btn.setPopupMode(QToolButton.InstantPopup)
         self.bm_menu = QMenu(self)
         self.bm_menu.aboutToShow.connect(self._fill_bookmarks)
@@ -245,20 +245,20 @@ class FilePane(QWidget):
         self.path_edit = QLineEdit()
         self.path_edit.returnPressed.connect(lambda: self.open_dir(self.path_edit.text().strip()))
         bl.addWidget(self.path_edit, 1)
-        self.filter = QLineEdit(placeholderText="Filter")
+        self.filter = QLineEdit(placeholderText=tr('Filter'))
         self.filter.setFixedWidth(130)
         self.filter.textChanged.connect(self._apply_filter)
         bl.addWidget(self.filter)
         lay.addWidget(bar)
 
         self.tree = FileTree(self)
-        self.tree.setAccessibleName(f"{title} files")
+        self.tree.setAccessibleName(tr('{0} files', title))
         self.tree.itemActivated.connect(self._activated)
         self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self._menu)
         self.tree.dropped.connect(self._dropped)
         self.folders = FolderTree(self)
-        self.folders.setAccessibleName(f"{title} folder tree")
+        self.folders.setAccessibleName(tr('{0} folder tree', title))
         self.folders.navigate.connect(lambda p: p != self.path and self.open_dir(p))
         self.split = QSplitter(Qt.Vertical)
         self.split.addWidget(self.folders)
@@ -272,8 +272,8 @@ class FilePane(QWidget):
         srow = QHBoxLayout()
         srow.setContentsMargins(0, 0, 6, 0)
         srow.addWidget(self.status, 1)
-        self.stop_btn = QToolButton(toolTip="Stop (when deleting: what's already gone stays gone)")
-        self.stop_btn.setText("Stop")
+        self.stop_btn = QToolButton(toolTip=tr("Stop (when deleting: what's already gone stays gone)"))
+        self.stop_btn.setText(tr('Stop'))
         self.stop_btn.setToolButtonStyle(Qt.ToolButtonTextOnly)
         self.stop_btn.clicked.connect(lambda: self._deleting is not None and self._deleting.set())
         self.stop_btn.hide()
@@ -309,18 +309,18 @@ class FilePane(QWidget):
         here = self.path
         marks = self.bookmarks.for_site(self.bookmark_key)
         if here and not any(b["path"] == here for b in marks):
-            m.addAction(icon("plus"), f"Bookmark {here}",
+            m.addAction(icon("plus"), tr('Bookmark {0}', here),
                         lambda: self.bookmarks.add(self.bookmark_key, here, self.session.backend.basename(here) or here))
         if marks:
             m.addSeparator()
             for b in marks:
                 m.addAction(icon("folder"), b["path"], lambda p=b["path"]: self.open_dir(p))
             m.addSeparator()
-            rm = m.addMenu(icon("trash"), "Remove bookmark")
+            rm = m.addMenu(icon("trash"), tr('Remove bookmark'))
             for b in marks:
                 rm.addAction(b["path"], lambda p=b["path"]: self.bookmarks.remove(self.bookmark_key, p))
         elif not here:
-            m.addAction("No bookmarks yet").setEnabled(False)
+            m.addAction(tr('No bookmarks yet')).setEnabled(False)
 
     def set_tree_visible(self, visible: bool) -> None:
         self.folders.setVisible(visible)
@@ -330,7 +330,7 @@ class FilePane(QWidget):
     # ------------------------------------------------------------ navigation
     def start(self) -> None:
         start = self._start_dir
-        self.status.setText("Connecting …" if not self.session.is_local else "")
+        self.status.setText(tr('Connecting …') if not self.session.is_local else "")
 
         def first(b):
             return b.normalize(start) if start and self.session.is_local else (start or b.home())
@@ -340,7 +340,7 @@ class FilePane(QWidget):
         if self.session.is_local and path:
             path = os.path.expanduser(path)
         self._pending_select = select
-        self.status.setText("Loading …")
+        self.status.setText(tr('Loading …'))
 
         def load(b):
             p = b.normalize(path) if self.session.is_local else (path or "/")
@@ -358,8 +358,8 @@ class FilePane(QWidget):
             except Exception:
                 pass
         site = self.session.site
-        self.tree.headerItem().setText(3, "Storage class" if site is not None and site.protocol in STORAGE_CLASSES
-                                       else COLS[3])
+        self.tree.headerItem().setText(3, tr('Storage class') if site is not None and site.protocol in STORAGE_CLASSES
+                                       else tr(COLS[3]))
         self.tree.setSortingEnabled(False)
         self.tree.clear()
         items = [_Item(e) for e in entries]
@@ -368,7 +368,7 @@ class FilePane(QWidget):
         self._apply_filter(self.filter.text())
         n_dirs = sum(1 for e in entries if e.is_dir)
         total = sum(e.size for e in entries if not e.is_dir)
-        self.status.setText(f"{len(entries) - n_dirs} files, {n_dirs} folders, {human_size(total)}")
+        self.status.setText(tr('{0} files, {1} folders, {2}', len(entries) - n_dirs, n_dirs, human_size(total)))
         if self._pending_select:
             for it in items:
                 if it.entry.name == self._pending_select:
@@ -405,13 +405,13 @@ class FilePane(QWidget):
     # ------------------------------------------------------------ selection
     def _archive_menu(self, m, sel) -> None:
         if len(sel) == 1 and sel[0].is_dir:
-            m.addAction(icon("folder-open"), "Open", lambda: self.open_dir(sel[0].path))
+            m.addAction(icon("folder-open"), tr('Open'), lambda: self.open_dir(sel[0].path))
         if len(sel) == 1:
-            m.addAction(icon("eye"), "Preview (Space)", lambda: self.preview_toggle.emit(self))
+            m.addAction(icon("eye"), tr('Preview (Space)'), lambda: self.preview_toggle.emit(self))
         if sel:
-            m.addAction(icon("download"), "Extract selected",
+            m.addAction(icon("download"), tr('Extract selected'),
                         lambda: archive_actions.extract_from_inside(self, sel))
-        m.addAction(icon("download"), "Extract everything here",
+        m.addAction(icon("download"), tr('Extract everything here'),
                     lambda: archive_actions.extract_from_inside(self, []))
 
     def _compress_menu(self, m, sel, b) -> None:
@@ -419,16 +419,16 @@ class FilePane(QWidget):
         if not local and not (b is not None and b.caps.extra.get("tar")):
             return
         m.addSeparator()
-        sub = m.addMenu(icon("import"), "Compress" if local else "Compress on the server")
+        sub = m.addMenu(icon("import"), tr('Compress') if local else tr('Compress on the server'))
         for fmt, suffix in archive.FORMATS.items():
-            sub.addAction(f"to {suffix}", lambda fmt=fmt: archive_actions.compress(self, sel, fmt))
+            sub.addAction(tr('to {0}', suffix), lambda fmt=fmt: archive_actions.compress(self, sel, fmt))
         one = sel[0] if len(sel) == 1 and not sel[0].is_dir else None
         if one is not None and archive.kind(one.name) and (local or archive.kind(one.name) != "7z"):
-            m.addAction(icon("folder-open"), "Extract here", lambda: archive_actions.extract(self, one))
+            m.addAction(icon("folder-open"), tr('Extract here'), lambda: archive_actions.extract(self, one))
             if local:
-                m.addAction(icon("search"), "Look inside", lambda: self.open_dir(one.path))
+                m.addAction(icon("search"), tr('Look inside'), lambda: self.open_dir(one.path))
         if not local:
-            m.addAction(icon("download"), "Download as archive…",
+            m.addAction(icon("download"), tr('Download as archive…'),
                         lambda: archive_actions.download_as_archive(self, sel))
 
     def focused_entry(self) -> Entry | None:
@@ -466,7 +466,7 @@ class FilePane(QWidget):
     def _read_only(self) -> bool:
         """Say why nothing can be changed here, and whether that's so."""
         if self.in_archive():
-            self.message.emit("This is inside an archive: it can only be read. Extract it first.", True)
+            self.message.emit(tr('This is inside an archive: it can only be read. Extract it first.'), True)
             return True
         return False
 
@@ -500,15 +500,15 @@ class FilePane(QWidget):
         site = self.session.site
         if site is not None and site.production:
             return QMessageBox.warning(
-                self, "Production server",
-                f"{site.label} is marked as <b>production</b>.<br><br>{what}?",
+                self, tr('Production server'),
+                tr('{0} is marked as <b>production</b>.<br><br>{1}?', site.label, what),
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes
         return True
 
     def new_folder(self) -> None:
         if self._read_only():
             return
-        name, ok = QInputDialog.getText(self, "New folder", "Folder name:")
+        name, ok = QInputDialog.getText(self, tr('New folder'), tr('Folder name:'))
         name = name.strip()
         if not (ok and name) or self.session.backend is None:
             return
@@ -519,18 +519,18 @@ class FilePane(QWidget):
         """An empty file in this folder, opened in the editor right away."""
         if self._read_only():
             return
-        name, ok = QInputDialog.getText(self, "New file", "File name:")
+        name, ok = QInputDialog.getText(self, tr('New file'), tr('File name:'))
         name = name.strip()
         if not (ok and name) or self.session.backend is None:
             return
         if "/" in name or "\\" in name:
-            self.message.emit("Give just a name (create folders with New folder).", True)
+            self.message.emit(tr('Give just a name (create folders with New folder).'), True)
             return
         path = self.session.backend.join(self.path, name)
 
         def create(b):
             if b.stat(path) is not None:
-                raise FileExistsError(17, f"{name} already exists")
+                raise FileExistsError(17, tr('{0} already exists', name))
             b.write_bytes(path, b"", atomic=False)
             return b.stat(path)
 
@@ -545,7 +545,7 @@ class FilePane(QWidget):
         if len(sel) != 1 or self._read_only():
             return
         e = sel[0]
-        name, ok = QInputDialog.getText(self, "Rename", "New name:", text=e.name)
+        name, ok = QInputDialog.getText(self, tr('Rename'), tr('New name:'), text=e.name)
         name = name.strip()
         if not (ok and name and name != e.name) or self.session.backend is None:
             return
@@ -560,7 +560,7 @@ class FilePane(QWidget):
         """Ctrl+Z: give the last renamed or moved files their old names back, whichever side they're on."""
         last = self.history.pop()
         if last is None:
-            self.message.emit("Nothing to undo", False)
+            self.message.emit(tr('Nothing to undo'), False)
             return
         pane = last.owner
 
@@ -568,11 +568,11 @@ class FilePane(QWidget):
             count, failed = result
             pane.refresh()
             if failed:
-                QMessageBox.warning(pane, "Undo rename", "Some names couldn't be put back:\n\n"
+                QMessageBox.warning(pane, tr('Undo rename'), tr("Some names couldn't be put back:\n\n")
                                     + "\n".join(failed[:12]))
             if count:
-                names = pane.session.backend.basename(last.pairs[0][0]) if count == 1 else f"{count} items"
-                pane.message.emit(f"Rename undone: {names}", False)
+                names = pane.session.backend.basename(last.pairs[0][0]) if count == 1 else tr('{0} items', count)
+                pane.message.emit(tr('Rename undone: {0}', names), False)
 
         def error(msg: str) -> None:
             self.history.push(pane, last.pairs)          # nothing was said to be done: try again later
@@ -584,22 +584,22 @@ class FilePane(QWidget):
         if not sel or self._read_only():
             return
         if self._deleting is not None:
-            self.message.emit("Something is still running in this list.", True)
+            self.message.emit(tr('Something is still running in this list.'), True)
             return
-        what = sel[0].name if len(sel) == 1 else f"{len(sel)} items"
+        what = sel[0].name if len(sel) == 1 else tr('{0} items', len(sel))
         trash = self.session.is_local and not permanent
-        ask = f"Move {what} to the {TRASH}?" if trash else f"Delete {what}? This can't be undone."
-        if QMessageBox.question(self, "Delete", ask) != QMessageBox.Yes:
+        ask = tr('Move {0} to the {1}?', what, tr(TRASH)) if trash else tr("Delete {0}? This can't be undone.", what)
+        if QMessageBox.question(self, tr('Delete'), ask) != QMessageBox.Yes:
             return
-        if not self._confirm_prod(f"Really delete {what} on the server"):
+        if not self._confirm_prod(tr('Really delete {0} on the server', what)):
             return
         stop = threading.Event()
         state = {"count": 0, "current": "", "shown": 0.0}
         self._deleting = stop
         for it in self._items_for(sel):                       # waiting rows: greyed out, marked
             it.setForeground(0, QColor(C["faint"]))
-            it.setText(4, "deleting…")
-        doing = f"Moving to the {TRASH}: {what}" if trash else f"Deleting {what}"
+            it.setText(4, tr('deleting…'))
+        doing = tr('Moving to the {0}: {1}', tr(TRASH), what) if trash else tr('Deleting {0}', what)
         self._delete_bar(True, f"{doing} …")
 
         def tick(path: str) -> None:                          # worker thread: after each removed item
@@ -611,7 +611,7 @@ class FilePane(QWidget):
             if now - state["shown"] > 0.15:                   # (at most ~7 screen updates a second)
                 state["shown"] = now
                 n, cur = state["count"], path
-                on_ui(lambda: self._delete_bar(True, f"{doing} …  {n} removed  ·  {cur}"))
+                on_ui(lambda: self._delete_bar(True, tr('{0} …  {1} removed  ·  {2}', doing, n, cur)))
 
         def rm(b):
             from ..core.errors import friendly
@@ -647,22 +647,22 @@ class FilePane(QWidget):
             self.refresh()
             n = state["count"]
             if stop.is_set():
-                self.message.emit(f"Delete stopped: {n} item(s) removed, the rest is still there", True)
+                self.message.emit(tr('Delete stopped: {0} item(s) removed, the rest is still there', n), True)
                 return
             if not failed:
-                self.message.emit(f"Moved {what} to the {TRASH}" if trash else
-                                  f"Deleted {what}" + (f" ({n} items)" if n > len(sel) else ""), False)
+                self.message.emit(tr('Moved {0} to the {1}', what, tr(TRASH)) if trash else
+                                  tr('Deleted {0}', what) + (tr(' ({0} items)', n) if n > len(sel) else ""), False)
                 return
             lines = "\n".join(f"• {name}: {why}" for name, why in failed[:15])
-            more = f"\n… and {len(failed) - 15} more" if len(failed) > 15 else ""
-            QMessageBox.warning(self, "Delete", f"Couldn't delete {len(failed)} of {len(sel)}:\n\n{lines}{more}")
-            self._error(f"Delete failed: {failed[0][1]}")
+            more = tr('\n… and {0} more', len(failed) - 15) if len(failed) > 15 else ""
+            QMessageBox.warning(self, tr('Delete'), tr("Couldn't delete {0} of {1}:\n\n{2}{3}", len(failed), len(sel), lines, more))
+            self._error(tr('Delete failed: {0}', failed[0][1]))
 
         def failed_all(msg: str) -> None:
             self._deleting = None
             self._delete_bar(False)
             self.refresh()
-            QMessageBox.warning(self, "Delete", msg)
+            QMessageBox.warning(self, tr('Delete'), msg)
             self._error(msg)
         self.session.run(rm, done, failed_all)
 
@@ -694,7 +694,7 @@ class FilePane(QWidget):
         if not sel:
             return
         from .dialogs import ChmodDialog
-        dlg = ChmodDialog(sel[0].name if len(sel) == 1 else f"{len(sel)} items", sel[0].mode or 0o644, self)
+        dlg = ChmodDialog(sel[0].name if len(sel) == 1 else tr('{0} items', len(sel)), sel[0].mode or 0o644, self)
         if not dlg.exec():
             return
         mode, rec = dlg.mode(), dlg.recursive.isChecked()
@@ -722,7 +722,7 @@ class FilePane(QWidget):
         dest = data_dir() / "drag-out" / uuid.uuid4().hex[:8]
         dest.mkdir(parents=True, exist_ok=True)
         state = {"bytes": 0, "cancel": False, "name": ""}
-        dlg = QProgressDialog("Downloading for the drop …", "Cancel", 0, 0, self)
+        dlg = QProgressDialog(tr('Downloading for the drop …'), tr('Cancel'), 0, 0, self)
         dlg.setWindowTitle("BlamixFiles")
         dlg.setMinimumDuration(300)
         dlg.canceled.connect(lambda: state.update(cancel=True))
@@ -734,8 +734,7 @@ class FilePane(QWidget):
                 raise Cancelled()
             state["bytes"] += n
             if state["bytes"] > limit:
-                raise BackendError(f"More than {human_size(limit)}: drag it to the left pane (or use "
-                                   "Download) so it goes through the transfer queue instead.")
+                raise BackendError(tr('More than {0}: drag it to the left pane (or use Download) so it goes through the transfer queue instead.', human_size(limit)))
 
         def fetch(b):
             from ..core.engine import safe_local_name
@@ -768,7 +767,7 @@ class FilePane(QWidget):
         from PySide6.QtCore import QTimer
         timer = QTimer(interval=150)
         timer.timeout.connect(lambda: dlg.setLabelText(
-            f"Downloading {state['name']} … {human_size(state['bytes'])}"))
+            tr('Downloading {0} … {1}', state['name'], human_size(state['bytes']))))
         timer.start()
         loop.exec()
         timer.stop()
@@ -790,7 +789,7 @@ class FilePane(QWidget):
         from ..core.ssh import resolve_site
         from .terminal import open_in_blamixshell
         err = open_in_blamixshell(self.session.site, resolve_site, self.window().settings["blamixshell_path"])
-        self.message.emit(err or f"Opening {self.session.site.label} in BlamixShell …", bool(err))
+        self.message.emit(err or tr('Opening {0} in BlamixShell …', self.session.site.label), bool(err))
 
     # ------------------------------------------------------------ tools
     def search(self) -> None:
@@ -812,7 +811,7 @@ class FilePane(QWidget):
     def calculate_size(self, entry) -> None:
         from .fmt import human_size
         from .tools import calculate_size
-        self.message.emit(f"Adding up {entry.name} …", False)
+        self.message.emit(tr('Adding up {0} …', entry.name), False)
 
         def done(e, usage, text) -> None:
             self.message.emit(text, usage is None)
@@ -839,7 +838,7 @@ class FilePane(QWidget):
         else:
             target = next((e for e in other.entries if e.name == entry.name and not e.is_dir), None)
         if target is None:
-            self.message.emit(f"Select the file to compare with in the other list (no {entry.name} there).", True)
+            self.message.emit(tr('Select the file to compare with in the other list (no {0} there).', entry.name), True)
             return
         left, right = (self, other) if self.session.is_local else (other, self)
         le, re_ = (entry, target) if left is self else (target, entry)
@@ -855,7 +854,7 @@ class FilePane(QWidget):
                 name, n = f"{stem} copy {n}{ext}", n + 1
             taken.add(name)
             self.window().engine.relay(self.session.site, e, self.session.site, self.path, name=name, policy="skip")
-        self.message.emit(f"Duplicating {len(entries)} item(s)", False)
+        self.message.emit(tr('Duplicating {0} item(s)', len(entries)), False)
 
     def copy_to_server(self, entries: list) -> None:
         from .tools import RelayDialog
@@ -868,7 +867,7 @@ class FilePane(QWidget):
             return
         for e in entries:
             win.engine.relay(self.session.site, e, dst_site, folder)
-        self.message.emit(f"Copying {len(entries)} item(s) to {dst_site.label}:{folder}", False)
+        self.message.emit(tr('Copying {0} item(s) to {1}:{2}', len(entries), dst_site.label, folder), False)
 
     def _menu(self, pos) -> None:
         sel = self.selected()
@@ -882,67 +881,67 @@ class FilePane(QWidget):
         if sel:
             files = [e for e in sel if not e.is_dir]
             if len(sel) == 1 and sel[0].is_dir:
-                m.addAction(icon("folder-open"), "Open", lambda: self.open_dir(sel[0].path))
+                m.addAction(icon("folder-open"), tr('Open'), lambda: self.open_dir(sel[0].path))
             if len(sel) == 1:
-                m.addAction(icon("eye"), "Preview (Space)", lambda: self.preview_toggle.emit(self))
+                m.addAction(icon("eye"), tr('Preview (Space)'), lambda: self.preview_toggle.emit(self))
             if files:
-                m.addAction(icon("edit"), "Edit (F4)", self._edit_selected)
-                ext = m.addMenu(icon("code"), "Edit in another app")
-                ext.addAction(icon("edit"), "Open (Shift+F4)", self._edit_external_selected)
+                m.addAction(icon("edit"), tr('Edit (F4)'), self._edit_selected)
+                ext = m.addMenu(icon("code"), tr('Edit in another app'))
+                ext.addAction(icon("edit"), tr('Open (Shift+F4)'), self._edit_external_selected)
                 ext.addSeparator()
-                ext.addAction("Choose program…", lambda: self.edit_external.emit(None, "choose"))
-                ext.addAction("Use the system's default app", lambda: self.edit_external.emit(None, "default"))
+                ext.addAction(tr('Choose program…'), lambda: self.edit_external.emit(None, "choose"))
+                ext.addAction(tr("Use the system's default app"), lambda: self.edit_external.emit(None, "default"))
             if self.other:
                 m.addAction(icon("download" if remote else "upload"),
-                            "Download" if remote else "Upload", self.send_selected)
+                            tr('Download') if remote else tr('Upload'), self.send_selected)
             m.addSeparator()
-            m.addAction(icon("edit"), "Rename (F2)", self.rename_selected).setEnabled(len(sel) == 1)
+            m.addAction(icon("edit"), tr('Rename (F2)'), self.rename_selected).setEnabled(len(sel) == 1)
             if remote:
-                m.addAction(icon("copy"), "Duplicate", lambda: self.duplicate(sel))
+                m.addAction(icon("copy"), tr('Duplicate'), lambda: self.duplicate(sel))
             if b is not None and b.caps.chmod:
-                m.addAction(icon("lock"), "Permissions…", self.chmod_selected)
-            m.addAction(icon("copy"), "Copy path",
+                m.addAction(icon("lock"), tr('Permissions…'), self.chmod_selected)
+            m.addAction(icon("copy"), tr('Copy path'),
                         lambda: QApplication.clipboard().setText("\n".join(e.path for e in sel)))
             how = b.caps.extra.get("share") if b is not None else None
             if how and len(sel) == 1 and not (sel[0].is_dir and how == "required"):
-                m.addAction(icon("globe"), "Copy share link…", lambda: share_ui.share(self, sel[0]))
+                m.addAction(icon("globe"), tr('Copy share link…'), lambda: share_ui.share(self, sel[0]))
             if b is not None and b.caps.extra.get("versions") and len(sel) == 1 and not sel[0].is_dir:
-                m.addAction(icon("refresh"), "Versions…",
+                m.addAction(icon("refresh"), tr('Versions…'),
                             lambda: share_ui.VersionsDialog(self, sel[0].path, sel[0].name).exec())
             if len(sel) == 1 and sel[0].is_dir:
-                m.addAction(icon("gauge"), "Calculate size", lambda: self.calculate_size(sel[0]))
+                m.addAction(icon("gauge"), tr('Calculate size'), lambda: self.calculate_size(sel[0]))
             if len(sel) > 1:
-                m.addAction(icon("edit"), "Rename several…", lambda: self.rename_several(sel))
+                m.addAction(icon("edit"), tr('Rename several…'), lambda: self.rename_several(sel))
             if len(sel) == 1 and not sel[0].is_dir and self.other is not None:
-                m.addAction(icon("split-h"), "Compare with the other side", lambda: self.compare(sel[0]))
+                m.addAction(icon("split-h"), tr('Compare with the other side'), lambda: self.compare(sel[0]))
             if remote:
-                m.addAction(icon("server"), "Copy to another server…", lambda: self.copy_to_server(sel))
+                m.addAction(icon("server"), tr('Copy to another server…'), lambda: self.copy_to_server(sel))
             self._compress_menu(m, sel, b)
             m.addSeparator()
             if self.session.is_local:
-                m.addAction(icon("trash"), f"Move to {TRASH}", lambda: self.delete_selected())
-                m.addAction(icon("trash", C["danger"]), "Delete permanently (Shift+Del)",
+                m.addAction(icon("trash"), tr('Move to {0}', tr(TRASH)), lambda: self.delete_selected())
+                m.addAction(icon("trash", C["danger"]), tr('Delete permanently (Shift+Del)'),
                             lambda: self.delete_selected(permanent=True))
             else:
-                m.addAction(icon("trash", C["danger"]), "Delete", lambda: self.delete_selected())
+                m.addAction(icon("trash", C["danger"]), tr('Delete'), lambda: self.delete_selected())
             m.addSeparator()
         if len(self.history):
-            m.addAction(icon("retry"), "Undo rename (Ctrl+Z)", self.undo_rename)
-        m.addAction(icon("search"), "Search here… (Ctrl+Shift+F)", self.search)
+            m.addAction(icon("retry"), tr('Undo rename (Ctrl+Z)'), self.undo_rename)
+        m.addAction(icon("search"), tr('Search here… (Ctrl+Shift+F)'), self.search)
         folder = sel[0].path if len(sel) == 1 and sel[0].is_dir and not sel[0].is_link else self.path
         if folder:
-            m.addAction(icon("gauge"), "Disk usage…", lambda: self.disk_usage(folder))
-        m.addAction(icon("file"), "New file…", self.new_file)
-        m.addAction(icon("folder-plus"), "New folder", self.new_folder)
-        m.addAction(icon("refresh"), "Refresh", self.refresh)
+            m.addAction(icon("gauge"), tr('Disk usage…'), lambda: self.disk_usage(folder))
+        m.addAction(icon("file"), tr('New file…'), self.new_file)
+        m.addAction(icon("folder-plus"), tr('New folder'), self.new_folder)
+        m.addAction(icon("refresh"), tr('Refresh'), self.refresh)
         if b is not None and b.caps.extra.get("versions") and self.path.strip("/"):
-            m.addAction(icon("trash"), "Deleted files…", lambda: share_ui.deleted_files(self, self.path))
+            m.addAction(icon("trash"), tr('Deleted files…'), lambda: share_ui.deleted_files(self, self.path))
         site = self.session.site
         if site is not None and site.is_ssh:
             m.addSeparator()
             target = sel[0].path if len(sel) == 1 and sel[0].is_dir else self.path
-            m.addAction(icon("terminal"), "Open SSH terminal here", lambda: self.open_terminal(target))
+            m.addAction(icon("terminal"), tr('Open SSH terminal here'), lambda: self.open_terminal(target))
             from .terminal import find_blamixshell
             if find_blamixshell(self.window().settings["blamixshell_path"]):
-                m.addAction(icon("terminal"), "Open in BlamixShell", self.open_in_blamixshell)
+                m.addAction(icon("terminal"), tr('Open in BlamixShell'), self.open_in_blamixshell)
         m.exec(self.tree.viewport().mapToGlobal(pos))

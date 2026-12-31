@@ -18,6 +18,7 @@
 - SOCKS5 and HTTP proxy per site, or the system setting (all protocols except SMB)
 - Import from `~/.ssh/config` (ProxyJump as jump hosts) and PuTTY; SSH host names work in quick connect and the CLI
 - Share links (S3, Dropbox, Google Drive, OneDrive, Nextcloud); S3 storage class and object versions
+- The app is also in Romanian (*View → Language*; follows the system by default)
 - Fixed: deleting a Windows folder junction for good removes the junction (it failed with an error); cloud-synced folders are no longer mistaken for junctions
 - *Disk usage…*: folder sizes as a tree with bars, free space where reported, delete from there; `du` prints free space too
 - Compress and extract (zip, tar.gz; 7z read), here and on SSH servers, look inside archives, and *Download as archive*. New dependency: py7zr

@@ -7,8 +7,9 @@ import re
 
 from PySide6.QtWidgets import (QAbstractButton, QAbstractSpinBox, QComboBox, QLineEdit, QPlainTextEdit,
                                QTreeWidget)
+from .i18n import N_, tr
 
-VIEW_NAMES = {"ServerTree": "Servers", "Folders": "Folder tree", "Files": "File list", "Code": "Editor"}
+VIEW_NAMES = {"ServerTree": N_('Servers'), "Folders": N_('Folder tree'), "Files": N_('File list'), "Code": N_('Editor')}
 
 
 def _clean(text: str) -> str:
@@ -33,11 +34,11 @@ def apply(root) -> None:
                 w.setAccessibleName(_clean(w.toolTip()))
     for w in root.findChildren(QTreeWidget):
         if not w.accessibleName():
-            name = VIEW_NAMES.get(w.objectName())
+            name = tr(VIEW_NAMES.get(w.objectName(), ""))
             if name:
                 w.setAccessibleName(name)
     for w in root.findChildren(QPlainTextEdit):
         if not w.accessibleName():
-            name = VIEW_NAMES.get(w.objectName())
+            name = tr(VIEW_NAMES.get(w.objectName(), ""))
             if name:
                 w.setAccessibleName(name)

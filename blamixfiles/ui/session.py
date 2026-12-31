@@ -20,6 +20,7 @@ from ..core.backends.sftp import SFTPBackend
 from ..core.errors import friendly, is_connection_error
 from ..core.vfs import Backend
 from .bridge import Worker, ask_on_ui
+from .i18n import tr
 
 
 class LoginCancelled(Exception):
@@ -45,7 +46,7 @@ class Session:
 
     @property
     def label(self) -> str:
-        return "This computer" if self.site is None else self.site.label
+        return tr('This computer') if self.site is None else self.site.label
 
     # ------------------------------------------------------------ running things
     def run(self, fn: Callable[[Backend], Any], ok: Callable[[Any], None] | None = None,
@@ -58,12 +59,12 @@ class Session:
                 note = getattr(b, "tz_note", "")
                 if note and note != getattr(self, "_tz_logged", ""):
                     self._tz_logged = note
-                    self.log(f"Server time zone for file times: {note}", False)
+                    self.log(tr('Server time zone for file times: {0}', note), False)
                 return result
             except Exception as e:
                 if self.is_local or not is_connection_error(e):
                     raise
-                self.log("Connection lost, reconnecting …", True)
+                self.log(tr('Connection lost, reconnecting …'), True)
                 self._drop()
                 return fn(self._ensure())
         self.worker.submit(job, ok, (lambda e: err(friendly(e))) if err else None)
@@ -107,7 +108,7 @@ class Session:
         if self.backend is not None and (self.is_local or self.backend.connected):
             return self.backend
         if self._closed:
-            raise LoginCancelled("This site's tab was closed")
+            raise LoginCancelled(tr("This site's tab was closed"))
         self._drop()
         site = self.site
         # "ask": SFTP tries your SSH keys/agent first, FTP asks right away
@@ -115,7 +116,7 @@ class Session:
             self._prompt_password()
         for _ in range(4):
             b = make_backend(site, interactive=self._interactive)
-            self.log(f"Connecting to {site.host}:{site.effective_port} …", False)
+            self.log(tr('Connecting to {0}:{1} …', site.host, site.effective_port), False)
             try:
                 b.connect()
             except ssh.UnknownHostKey as e:
@@ -131,38 +132,38 @@ class Session:
                 if not (login_failed and site.auth == "ask"):
                     raise
                 if site.password:
-                    self.log("Login failed: wrong password?", True)
+                    self.log(tr('Login failed: wrong password?'), True)
                 elif site.is_ssh:
-                    self.log("Your SSH keys weren't accepted; asking for the password", False)
+                    self.log(tr("Your SSH keys weren't accepted; asking for the password"), False)
                 site.password = ""
                 self._prompt_password()
                 continue
             except UntrustedCertificate as e:
                 from .dialogs import ask_certificate
                 if not ask_on_ui(lambda e=e: ask_certificate(self.parent, e.host, e.fingerprint, e.reason)):
-                    raise LoginCancelled("Certificate not trusted") from None
+                    raise LoginCancelled(tr('Certificate not trusted')) from None
                 site.tls_pinned = e.fingerprint
                 self.on_site_changed(site)
                 continue
             self.backend = b
             banner = getattr(b, "banner", "")
-            self.log(f"Connected to {site.label}" + (f" ({banner.splitlines()[0][:80]})" if banner else ""),
+            self.log(tr('Connected to {0}', site.label) + (f" ({banner.splitlines()[0][:80]})" if banner else ""),
                      False)
             return b
-        raise LoginCancelled("Could not establish a trusted connection")
+        raise LoginCancelled(tr('Could not establish a trusted connection'))
 
     def _prompt_password(self) -> None:
         from .dialogs import ask_password
         pw = ask_on_ui(lambda: ask_password(self.parent, self.site))
         if pw is None:
-            raise LoginCancelled("Login cancelled")
+            raise LoginCancelled(tr('Login cancelled'))
         self.site.password = pw          # kept for this session (and its transfers) only
 
     def _trust_host(self, e, changed: bool) -> None:
         from .dialogs import ask_host_key
         fp = ssh.fingerprint(e.key)
         if not ask_on_ui(lambda: ask_host_key(self.parent, e.host_id, e.key.get_name(), fp, changed)):
-            raise LoginCancelled("Host key not trusted") from None
+            raise LoginCancelled(tr('Host key not trusted')) from None
         ssh.trust_host_key(e.host_id, e.key, replace=changed)
 
     def _interactive(self, title: str, instructions: str, prompts: list):

@@ -13,13 +13,14 @@ from ..core.errors import friendly
 from ..core.vfs import Cancelled
 from .bridge import on_ui
 from .fmt import human_size
+from .i18n import tr
 
 
 def run(pane, doing: str, work, done) -> None:
     """work(tick, report) on its own thread; tick() raises once Stop is pressed, report(text) shows
     how far it is. done(result) on the UI thread when it worked."""
     if pane._deleting is not None:
-        pane.message.emit("Something is still running in this list.", True)
+        pane.message.emit(tr('Something is still running in this list.'), True)
         return
     stop = threading.Event()
     pane._deleting = stop
@@ -41,9 +42,9 @@ def run(pane, doing: str, work, done) -> None:
         pane._delete_bar(False)
         pane.refresh()
         if stop.is_set() and error:
-            pane.message.emit(f"{doing}: stopped, nothing was added", True)
+            pane.message.emit(tr('{0}: stopped, nothing was added', doing), True)
         elif error:
-            QMessageBox.warning(pane, "Archive", error)
+            QMessageBox.warning(pane, tr('Archive'), error)
             pane.message.emit(error, True)
         else:
             done(result)
@@ -93,39 +94,39 @@ def compress(pane, entries: list, fmt: str) -> None:
     folder, base = pane.path, _name_for(pane, entries)
 
     def done(path) -> None:
-        pane.message.emit(f"Created {os.path.basename(path)}", False)
+        pane.message.emit(tr('Created {0}', os.path.basename(path)), False)
     if pane.session.is_local:
         def work(tick, report):
             target = archive.unused(folder, base, archive.FORMATS[fmt])
             archive.compress([e.path for e in entries], target, fmt,
-                             _counter(tick, report, lambda n: f"{n} packed"))
+                             _counter(tick, report, lambda n: tr('{0} packed', n)))
             return target
     else:
-        if not pane._confirm_prod(f"Create an archive of {len(entries)} item(s) on the server"):
+        if not pane._confirm_prod(tr('Create an archive of {0} item(s) on the server', len(entries))):
             return
 
         def work(tick, report):
             return _on_server(pane, lambda b: remote_archive.compress(
-                b, folder, [e.name for e in entries], base, fmt, tick, lambda n: report(f"{n} item(s)")))
-    run(pane, f"Compressing to {base}{archive.FORMATS[fmt]}", work, done)
+                b, folder, [e.name for e in entries], base, fmt, tick, lambda n: report(tr('{0} item(s)', n))))
+    run(pane, tr('Compressing to {0}{1}', base, archive.FORMATS[fmt]), work, done)
 
 
 def extract(pane, entry) -> None:
     """Into a new folder next to the archive."""
     def done(path) -> None:
-        pane.message.emit(f"Extracted to {os.path.basename(path)}", False)
+        pane.message.emit(tr('Extracted to {0}', os.path.basename(path)), False)
     if pane.session.is_local:
         def work(tick, report):
             return archive.extract(entry.path, os.path.dirname(entry.path),
-                                   _counter(tick, report, lambda n: f"{n} unpacked"))
+                                   _counter(tick, report, lambda n: tr('{0} unpacked', n)))
     else:
-        if not pane._confirm_prod(f"Extract {entry.name} on the server"):
+        if not pane._confirm_prod(tr('Extract {0} on the server', entry.name)):
             return
 
         def work(tick, report):
             return _on_server(pane, lambda b: remote_archive.extract(
-                b, entry.path, tick, lambda n: report(f"{n} item(s)")))
-    run(pane, f"Extracting {entry.name}", work, done)
+                b, entry.path, tick, lambda n: report(tr('{0} item(s)', n))))
+    run(pane, tr('Extracting {0}', entry.name), work, done)
 
 
 def extract_from_inside(pane, entries: list) -> None:
@@ -142,30 +143,30 @@ def extract_from_inside(pane, entries: list) -> None:
         target = other.path
 
     def work(tick, report):
-        return archive.extract(path, target, _counter(tick, report, lambda n: f"{n} unpacked"), chosen)
+        return archive.extract(path, target, _counter(tick, report, lambda n: tr('{0} unpacked', n)), chosen)
 
     def done(dest) -> None:
-        pane.message.emit(f"Extracted to {dest}", False)
+        pane.message.emit(tr('Extracted to {0}', dest), False)
         if other is not None:
             other.refresh()
-    run(pane, "Extracting", work, done)
+    run(pane, tr('Extracting'), work, done)
 
 
 def download_as_archive(pane, entries: list) -> None:
     other = pane.other
     if other is None or not os.path.isdir(other.path):
-        pane.message.emit("Open a folder on this computer in the other list first.", True)
+        pane.message.emit(tr('Open a folder on this computer in the other list first.'), True)
         return
     folder, base = pane.path, _name_for(pane, entries)
     target = archive.unused(other.path, base, ".tar.gz")
 
     def work(tick, report):
-        count = _counter(tick, report, lambda n: f"{n} received")
+        count = _counter(tick, report, lambda n: tr('{0} received', n))
         _on_server(pane, lambda b: remote_archive.download(
             b, folder, [e.name for e in entries], target, tick, count))
         return target
 
     def done(path) -> None:
-        pane.message.emit(f"Downloaded {os.path.basename(path)}", False)
+        pane.message.emit(tr('Downloaded {0}', os.path.basename(path)), False)
         other.refresh()
-    run(pane, f"Downloading {os.path.basename(target)}", work, done)
+    run(pane, tr('Downloading {0}', os.path.basename(target)), work, done)

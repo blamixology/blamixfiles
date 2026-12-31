@@ -18,6 +18,7 @@ from .file_pane import TRASH, move_to_trash
 from .fmt import human_size
 from .theme import C, icon
 from .tools import _close, _Dialog, own_connection
+from .i18n import tr
 
 NODE, SHARE = Qt.UserRole, Qt.UserRole + 1
 AT_MOST = 500                      # rows shown per folder; the rest are summed up in one line
@@ -52,7 +53,7 @@ class UsageDialog(_Dialog):
         self.top: U.Node | None = None
         self._stop = threading.Event()
         self._busy = False
-        self.setWindowTitle(f"Disk usage · {pane.title.text()}")
+        self.setWindowTitle(tr('Disk usage · {0}', pane.title.text()))
         self.resize(820, 560)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(18, 16, 18, 14)
@@ -65,7 +66,7 @@ class UsageDialog(_Dialog):
 
         self.tree = QTreeWidget()
         self.tree.setObjectName("Files")
-        self.tree.setHeaderLabels(["Name", "Size", "Share of its folder", "Files"])
+        self.tree.setHeaderLabels([tr('Name'), tr('Size'), tr('Share of its folder'), tr('Files')])
         self.tree.header().setStretchLastSection(False)
         self.tree.header().setSectionResizeMode(0, QHeaderView.Stretch)
         self.tree.setColumnWidth(2, 220)
@@ -75,22 +76,22 @@ class UsageDialog(_Dialog):
         self.tree.customContextMenuRequested.connect(self._menu)
         self.tree.itemExpanded.connect(self._fill)
         self.tree.itemDoubleClicked.connect(self._open)
-        self.tree.setAccessibleName("Folder sizes")
+        self.tree.setAccessibleName(tr('Folder sizes'))
         lay.addWidget(self.tree, 1)
 
         bottom = QHBoxLayout()
         self.status = QLabel("", objectName="Muted")
         bottom.addWidget(self.status, 1)
-        self.show_btn = QPushButton(icon("folder-open"), " Show in list")
+        self.show_btn = QPushButton(icon("folder-open"), tr(' Show in list'))
         self.show_btn.clicked.connect(lambda: self._open(self.tree.currentItem()))
         bottom.addWidget(self.show_btn)
-        self.delete_btn = QPushButton(icon("trash"), f" Move to {TRASH}" if pane.session.is_local else " Delete")
+        self.delete_btn = QPushButton(icon("trash"), tr(' Move to {0}', tr(TRASH)) if pane.session.is_local else tr(' Delete'))
         self.delete_btn.clicked.connect(lambda: self.delete_selected())
         bottom.addWidget(self.delete_btn)
-        self.stop_btn = QPushButton("Stop")
+        self.stop_btn = QPushButton(tr('Stop'))
         self.stop_btn.clicked.connect(lambda: self._stop.set())
         bottom.addWidget(self.stop_btn)
-        self.again = QPushButton(icon("refresh"), " Scan again")
+        self.again = QPushButton(icon("refresh"), tr(' Scan again'))
         self.again.clicked.connect(self.scan)
         bottom.addWidget(self.again)
         lay.addLayout(bottom)
@@ -110,14 +111,14 @@ class UsageDialog(_Dialog):
         self._stop = stop = threading.Event()
         self.top = None
         self.tree.clear()
-        self.status.setText("Counting …")
+        self.status.setText(tr('Counting …'))
         shown = [0.0]
 
         def progress(u) -> None:
             now = time.monotonic()
             if now - shown[0] > 0.15:
                 shown[0] = now
-                text = f"Counting …  {u.files} file(s), {human_size(u.bytes)}"
+                text = tr('Counting …  {0} file(s), {1}', u.files, human_size(u.bytes))
                 on_ui(lambda: self._busy and self.status.setText(text))
 
         def job() -> None:
@@ -140,11 +141,11 @@ class UsageDialog(_Dialog):
             self.status.setText(error)
             return
         self.top = top
-        self.room.setText(f"{human_size(room[0])} free of {human_size(room[1])}" if room
-                          else "Free space: not reported here")
+        self.room.setText(tr('{0} free of {1}', human_size(room[0]), human_size(room[1])) if room
+                          else tr('Free space: not reported here'))
         self._show()
         if stopped:
-            self.status.setText("Stopped: these sizes are incomplete.  " + self.status.text())
+            self.status.setText(tr('Stopped: these sizes are incomplete.  ') + self.status.text())
 
     def _show(self) -> None:
         self.tree.clear()
@@ -154,14 +155,14 @@ class UsageDialog(_Dialog):
             n = todo.pop()
             unreadable += n.unreadable
             todo.extend(c for c in n.children if c.is_dir)
-        self.status.setText(f"{human_size(top.size)} in {top.files} file(s)"
-                            + (f"; {unreadable} folder(s) couldn't be read" if unreadable else ""))
+        self.status.setText(tr('{0} in {1} file(s)', human_size(top.size), top.files)
+                            + (tr("; {0} folder(s) couldn't be read", unreadable) if unreadable else ""))
         self._add(self.tree.invisibleRootItem(), top)
 
     def _add(self, parent: QTreeWidgetItem, node: U.Node) -> None:
         ordered = node.largest_first()
         for n in ordered[:AT_MOST]:
-            note = " (link)" if n.is_link else " (can't be read)" if n.unreadable else ""
+            note = " (link)" if n.is_link else tr(" (can't be read)") if n.unreadable else ""
             it = QTreeWidgetItem([n.name + note, "" if n.is_link or n.unreadable else human_size(n.size), "",
                                   str(n.files) if n.is_dir and not n.is_link else ""])
             it.setData(0, NODE, n)
@@ -174,7 +175,7 @@ class UsageDialog(_Dialog):
             parent.addChild(it)
         rest = ordered[AT_MOST:]
         if rest:
-            parent.addChild(QTreeWidgetItem([f"… and {len(rest)} smaller items",
+            parent.addChild(QTreeWidgetItem([tr('… and {0} smaller items', len(rest)),
                                              human_size(sum(n.size for n in rest))]))
 
     def _fill(self, it: QTreeWidgetItem) -> None:
@@ -198,7 +199,7 @@ class UsageDialog(_Dialog):
         if self._busy or not self._selected():
             return
         m = QMenu(self)
-        m.addAction(icon("folder-open"), "Show in list", lambda: self._open(self.tree.currentItem()))
+        m.addAction(icon("folder-open"), tr('Show in list'), lambda: self._open(self.tree.currentItem()))
         m.addAction(icon("trash", C["danger"]), self.delete_btn.text().strip(), lambda: self.delete_selected())
         m.exec(self.tree.viewport().mapToGlobal(pos))
 
@@ -213,16 +214,16 @@ class UsageDialog(_Dialog):
         if self._busy or not nodes:
             return
         trash = self.pane.session.is_local
-        what = nodes[0].name if len(nodes) == 1 else f"{len(nodes)} items"
+        what = nodes[0].name if len(nodes) == 1 else tr('{0} items', len(nodes))
         size = human_size(sum(n.size for n in nodes))
-        ask = f"Move {what} ({size}) to the {TRASH}?" if trash else f"Delete {what} ({size})? This can't be undone."
-        if QMessageBox.question(self, "Delete", ask) != QMessageBox.Yes:
+        ask = tr('Move {0} ({1}) to the {2}?', what, size, tr(TRASH)) if trash else tr("Delete {0} ({1})? This can't be undone.", what, size)
+        if QMessageBox.question(self, tr('Delete'), ask) != QMessageBox.Yes:
             return
-        if not self.pane._confirm_prod(f"Really delete {what} on the server"):
+        if not self.pane._confirm_prod(tr('Really delete {0} on the server', what)):
             return
         self._busy_now(True)
         self._stop = stop = threading.Event()
-        self.status.setText(f"Deleting {what} …")
+        self.status.setText(tr('Deleting {0} …', what))
         count = [0, 0.0]
 
         def tick(path: str) -> None:
@@ -232,7 +233,7 @@ class UsageDialog(_Dialog):
             now = time.monotonic()
             if now - count[1] > 0.15:
                 count[1] = now
-                text = f"Deleting {what} …  {count[0]} removed"
+                text = tr('Deleting {0} …  {1} removed', what, count[0])
                 on_ui(lambda: self._busy and self.status.setText(text))
 
         def job() -> None:
@@ -275,7 +276,7 @@ class UsageDialog(_Dialog):
         if stopped:                                       # a folder may be half gone: count again
             self.scan()
         elif failed:
-            QMessageBox.warning(self, "Delete", "Couldn't delete:\n\n" + "\n".join(failed[:15]))
+            QMessageBox.warning(self, tr('Delete'), tr("Couldn't delete:\n\n") + "\n".join(failed[:15]))
 
     def _open_paths(self) -> set:
         out, todo = set(), [self.tree.invisibleRootItem()]

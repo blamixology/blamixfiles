@@ -5,6 +5,7 @@ from PySide6.QtGui import QActionGroup
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from .theme import icon
+from .i18n import tr
 
 
 class Tray:
@@ -37,12 +38,12 @@ class Tray:
     def fill(self) -> None:
         win, m = self.win, self.menu
         m.clear()
-        m.addAction("Show BlamixFiles", win.bring_back)
+        m.addAction(tr('Show BlamixFiles'), win.bring_back)
         m.addSeparator()
         paused = win.engine.paused
-        m.addAction(icon("play" if paused else "pause"), "Resume transfers" if paused else "Pause transfers",
+        m.addAction(icon("play" if paused else "pause"), tr('Resume transfers') if paused else tr('Pause transfers'),
                     win.queue._toggle_pause)
-        for direction, title in (("upload", "Upload limit"), ("download", "Download limit")):
+        for direction, title in (("upload", tr('Upload limit')), ("download", tr('Download limit'))):
             sub = m.addMenu(icon(direction), title)
             group = QActionGroup(sub)
             current = win.engine.limits[direction].rate // 1024
@@ -56,11 +57,11 @@ class Tray:
         if watching:
             m.addSeparator()
             for tab in watching:
-                sub = m.addMenu(icon("eye"), f"Watching: {tab.site.label}")
+                sub = m.addMenu(icon("eye"), tr('Watching: {0}', tab.site.label))
                 sub.addAction(tab.watch_target).setEnabled(False)
-                sub.addAction("Stop watching", lambda t=tab: t.watch_btn.setChecked(False))
+                sub.addAction(tr('Stop watching'), lambda t=tab: t.watch_btn.setChecked(False))
         m.addSeparator()
-        m.addAction("Quit", win.quit)
+        m.addAction(tr('Quit'), win.quit)
 
     def close(self) -> None:
         self.icon.hide()

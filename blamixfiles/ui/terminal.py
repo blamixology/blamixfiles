@@ -8,6 +8,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+from .i18n import tr
 
 
 def ssh_command(site, path: str, resolve) -> list[str]:
@@ -35,7 +36,7 @@ def ssh_command(site, path: str, resolve) -> list[str]:
 def open_terminal(site, path: str, resolve) -> str:
     """Launch a terminal window. Returns '' or an error message."""
     if shutil.which("ssh") is None:
-        return "No ssh client found (Windows: Settings → Optional features → OpenSSH Client)."
+        return tr('No ssh client found (Windows: Settings → Optional features → OpenSSH Client).')
     cmd = ssh_command(site, path, resolve)
     try:
         if sys.platform == "win32":
@@ -56,7 +57,7 @@ def open_terminal(site, path: str, resolve) -> str:
                     subprocess.Popen([exe, *extra, *cmd])
                     break
             else:
-                return "No terminal emulator found."
+                return tr('No terminal emulator found.')
     except OSError as e:
         return str(e)
     return ""
@@ -121,7 +122,7 @@ def open_in_blamixshell(site, resolve, configured: str = "") -> str:
     """Start (or hand off to) BlamixShell for this site. Returns '' or an error message."""
     cmd = find_blamixshell(configured)
     if cmd is None:
-        return "BlamixShell isn't installed (https://github.com/blamixology/blamixshell)."
+        return tr("BlamixShell isn't installed (https://github.com/blamixology/blamixshell).")
     try:
         kw = {}
         if sys.platform == "win32":
@@ -132,5 +133,5 @@ def open_in_blamixshell(site, resolve, configured: str = "") -> str:
         subprocess.Popen([*cmd, *blamixshell_target(site, resolve)], close_fds=True,
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **kw)
     except OSError as e:
-        return f"Could not start BlamixShell: {e}"
+        return tr('Could not start BlamixShell: {0}', e)
     return ""

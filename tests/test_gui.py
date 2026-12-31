@@ -1377,3 +1377,24 @@ def test_versions_window_and_share_confirmation(app, monkeypatch):
     monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.No))
     share.share(pane, SimpleNamespace(path="/b/f", name="f"))
     assert calls == []                                                       # no link without a yes
+
+
+def test_the_app_starts_in_romanian(app, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    from blamixfiles.ui import i18n
+    from blamixfiles.ui.main_window import MainWindow
+
+    monkeypatch.delenv("BLAMIXFILES_LANG", raising=False)
+    assert i18n.set_language("ro", app) == "ro"
+    try:
+        win = MainWindow(Store(Vault.create(tmp_path / "v.bfv", "pw", n_log2=10), {}), Settings())
+        win.show()
+        menus = [a.text() for a in win.menuBar().actions()]
+        assert menus == ["&Fișier", "&Sincronizare", "&Vizualizare", "&Ajutor"]
+        box = QMessageBox(QMessageBox.Question, "t", "?", QMessageBox.Yes | QMessageBox.No)
+        assert [box.button(b).text() for b in (QMessageBox.Yes, QMessageBox.No)] == ["Da", "Nu"]
+        win.force_quit = True
+        win.close()
+    finally:
+        i18n.set_language("en", app)

@@ -37,6 +37,8 @@ from .tray import Tray
 from .theme import C, icon, style_window
 
 from ..links import COMPANY, COMPANY_URL, KOFI_URL as KOFI, REPO_URL as GITHUB
+from . import i18n
+from .i18n import tr
 
 
 class SiteTab(QWidget):
@@ -58,10 +60,10 @@ class SiteTab(QWidget):
         self.local_session = Session(None, self)
         self.remote_session = Session(site, self, on_site_changed=win.site_changed, log=self.log)
         local_start = site.local_dir or win.settings["last_local_dir"] or os.path.expanduser("~")
-        self.local = FilePane(self.local_session, "This computer", local_start)
+        self.local = FilePane(self.local_session, tr('This computer'), local_start)
         self.remote = FilePane(self.remote_session, site.label, start_path or site.remote_dir)
         if site.production:
-            self.remote.title.setText(f"{site.label}  ·  PRODUCTION")
+            self.remote.title.setText(tr('{0}  ·  PRODUCTION', site.label))
             self.remote.title.setObjectName("Prod")
         self.local.other, self.remote.other = self.remote, self.local
         self.remote.history = self.local.history      # Ctrl+Z undoes the last rename on either side
@@ -72,19 +74,19 @@ class SiteTab(QWidget):
         ml.addStretch(1)
         up = QToolButton()
         up.setIcon(icon("arrow-right", C["accent"]))
-        up.setToolTip("Upload selected")
+        up.setToolTip(tr('Upload selected'))
         up.clicked.connect(self.local.send_selected)
         down = QToolButton()
         down.setIcon(icon("arrow-left", C["accent"]))
-        down.setToolTip("Download selected")
+        down.setToolTip(tr('Download selected'))
         down.clicked.connect(self.remote.send_selected)
         sync = QToolButton()
         sync.setIcon(icon("sync", C["accent"]))
-        sync.setToolTip("Compare && sync these two folders (Ctrl+Shift+S)")
+        sync.setToolTip(tr('Compare && sync these two folders (Ctrl+Shift+S)'))
         sync.clicked.connect(lambda: win.open_sync(self))
         self.watch_btn = QToolButton(checkable=True)
         self.watch_btn.setIcon(icon("eye", C["accent"]))
-        self.watch_btn.setToolTip("Watch the local folder and upload every file that changes")
+        self.watch_btn.setToolTip(tr('Watch the local folder and upload every file that changes'))
         self.watch_btn.toggled.connect(self._toggle_watch)
         ml.addWidget(up)
         ml.addWidget(down)
@@ -113,11 +115,11 @@ class SiteTab(QWidget):
         wb.addWidget(dot)
         self.watch_text = QLabel("")
         wb.addWidget(self.watch_text, 1)
-        self.watch_list_btn = QPushButton("Show files", checkable=True)
+        self.watch_list_btn = QPushButton(tr('Show files'), checkable=True)
         self.watch_list_btn.toggled.connect(lambda on: (self.watch_list.setVisible(on),
-                                                        self.watch_list_btn.setText("Hide files" if on else "Show files")))
+                                                        self.watch_list_btn.setText(tr('Hide files') if on else tr('Show files'))))
         wb.addWidget(self.watch_list_btn)
-        stop = QPushButton("Stop watching")
+        stop = QPushButton(tr('Stop watching'))
         stop.clicked.connect(lambda: self.watch_btn.setChecked(False))
         wb.addWidget(stop)
         self.watch_bar.hide()
@@ -126,11 +128,11 @@ class SiteTab(QWidget):
         self.watch_list = QTreeWidget()
         self.watch_list.setObjectName("Files")
         self.watch_list.setRootIsDecorated(False)
-        self.watch_list.setHeaderLabels(["Time", "File", "Status"])
+        self.watch_list.setHeaderLabels([tr('Time'), tr('File'), tr('Status')])
         self.watch_list.setColumnWidth(0, 80)
         self.watch_list.setColumnWidth(1, 520)
         self.watch_list.setMaximumHeight(160)
-        self.watch_list.setAccessibleName("Files uploaded by the folder watch")
+        self.watch_list.setAccessibleName(tr('Files uploaded by the folder watch'))
         self.watch_list.hide()
         self.watch_items: dict[int, QTreeWidgetItem] = {}
         lay.addWidget(self.watch_list)
@@ -195,8 +197,7 @@ class SiteTab(QWidget):
     def transfer(self, entries: list[Entry], src: FilePane, target: str) -> None:
         into_local = src is not self.local and not os.path.isdir(target or self.local.path)
         if (src is self.local and self.local.in_archive()) or (into_local and self.local.in_archive()):
-            self.win.show_message("Archives can't be transferred out of or into directly: extract first "
-                                  "(right-click → Extract).", True)
+            self.win.show_message(tr("Archives can't be transferred out of or into directly: extract first (right-click → Extract)."), True)
             return
         if src is self.local:
             self.upload([e.path for e in entries], target or self.remote.path)
@@ -209,7 +210,7 @@ class SiteTab(QWidget):
         if not target:
             return
         if any(not os.path.lexists(p) for p in paths):           # (dragged from inside an archive)
-            self.win.show_message("Extract it from the archive first.", True)
+            self.win.show_message(tr('Extract it from the archive first.'), True)
             return
         join = (self.remote_session.backend.join if self.remote_session.backend
                 else (lambda a, b: a.rstrip("/") + "/" + b))
@@ -228,21 +229,16 @@ class SiteTab(QWidget):
         site = self.remote_session.site
         backend = self.remote_session.backend
         if not local or not remote or backend is None or self.local.in_archive():
-            self.win.show_message("Connect to the server first, then open the folders to keep in step.", True)
+            self.win.show_message(tr('Connect to the server first, then open the folders to keep in step.'), True)
             self.watch_btn.setChecked(False)
             return
-        warn = ("<p style='color:%s'><b>%s is marked as production.</b></p>" % (C["danger"], site.label)
+        warn = (tr("<p style='color:%s'><b>%s is marked as production.</b></p>") % (C["danger"], site.label)
                 if site.production else "")
-        box = QMessageBox(QMessageBox.Question, "Watch folder",
-                          f"{warn}<p>Upload every file that changes in<br><b>{local}</b><br>"
-                          f"to <b>{site.label}:{remote}</b>?</p>"
-                          "<p>New and changed files go up as soon as they're saved. Files you delete "
-                          "locally are <b>not</b> deleted on the server. Already-different files aren't "
-                          "touched: use Compare &amp; sync for those first.</p>"
-                          f"<p style='color:{C['muted']}'>Skipped: .git, node_modules, editor temp files…</p>",
+        box = QMessageBox(QMessageBox.Question, tr('Watch folder'),
+                          tr("{0}<p>Upload every file that changes in<br><b>{1}</b><br>to <b>{2}:{3}</b>?</p><p>New and changed files go up as soon as they're saved. Files you delete locally are <b>not</b> deleted on the server. Already-different files aren't touched: use Compare &amp; sync for those first.</p><p style='color:{4}'>Skipped: .git, node_modules, editor temp files…</p>", warn, local, site.label, remote, C['muted']),
                           QMessageBox.Yes | QMessageBox.Cancel, self)
-        box.button(QMessageBox.Yes).setText("Start watching")
-        gitignore = QCheckBox("Also skip what the folder's .gitignore files list")
+        box.button(QMessageBox.Yes).setText(tr('Start watching'))
+        gitignore = QCheckBox(tr("Also skip what the folder's .gitignore files list"))
         box.setCheckBox(gitignore)
         if box.exec() != QMessageBox.Yes:
             self.watch_btn.setChecked(False)
@@ -254,20 +250,20 @@ class SiteTab(QWidget):
             jobs = W.queue_uploads(engine, site, local, remote, rels, join)
             if jobs:
                 on_ui(lambda: self._watch_update(len(jobs), rels, jobs))
-        self.watcher = W.FolderWatcher(local, changed, on_error=lambda m: self.log(f"watch: {m}", True),
+        self.watcher = W.FolderWatcher(local, changed, on_error=lambda m: self.log(tr('watch: {0}', m), True),
                                        gitignore=gitignore.isChecked())
         try:
             self.watcher.start()
         except OSError as e:
             self.watcher = None
             self.watch_btn.setChecked(False)
-            self.win.show_message(f"Can't watch {local}: {e.strerror or e}", True)
+            self.win.show_message(tr("Can't watch {0}: {1}", local, e.strerror or e), True)
             return
         self.watch_count = 0
         self.watch_target = f"{local}  →  {site.label}:{remote}"
-        self.watch_text.setText(f"Watching  {self.watch_target}")
+        self.watch_text.setText(tr('Watching  {0}', self.watch_target))
         self.watch_bar.show()
-        self.log(f"Watching {local} → {remote}")
+        self.log(tr('Watching {0} → {1}', local, remote))
         self.win.tab_watch_changed(self)
 
     WATCH_LIST_MAX = 300
@@ -276,7 +272,7 @@ class SiteTab(QWidget):
         for j in jobs or []:
             if j.is_dir:
                 continue
-            it = QTreeWidgetItem([time.strftime("%H:%M:%S"), os.path.relpath(j.src, self.local.path), "queued"])
+            it = QTreeWidgetItem([time.strftime("%H:%M:%S"), os.path.relpath(j.src, self.local.path), tr('queued')])
             it.setToolTip(1, f"{j.src}  →  {j.dst}")
             self.watch_list.insertTopLevelItem(0, it)
             self.watch_items[j.id] = it
@@ -285,16 +281,16 @@ class SiteTab(QWidget):
             self.watch_items = {k: v for k, v in self.watch_items.items() if v is not old}
         self.watch_count += n
         last = rels[-1] if rels else ""
-        self.watch_text.setText(f"Watching  {self.watch_target}   ·   {self.watch_count} uploaded"
-                                + (f"   ·   last: {last}" if last else ""))
+        self.watch_text.setText(tr('Watching  {0}   ·   {1} uploaded', self.watch_target, self.watch_count)
+                                + (tr('   ·   last: {0}', last) if last else ""))
         for r in rels:
-            self.log(f"changed: {r}")
+            self.log(tr('changed: {0}', r))
 
     def watch_job_changed(self, job) -> None:
         it = self.watch_items.get(job.id)
         if it is None:
             return
-        text = {E.DONE: "uploaded", E.FAILED: f"failed: {job.error}", E.RUNNING: "uploading …",
+        text = {E.DONE: "uploaded", E.FAILED: tr('failed: {0}', job.error), E.RUNNING: tr('uploading …'),
                 E.SKIPPED: "skipped", E.CANCELLED: "cancelled"}.get(job.status, job.status)
         it.setText(2, text)
         it.setForeground(2, QColor(C["danger"] if job.status == E.FAILED else
@@ -308,7 +304,7 @@ class SiteTab(QWidget):
         self.watcher.stop()
         self.watcher = None
         self.watch_bar.hide()
-        self.log("Stopped watching")
+        self.log(tr('Stopped watching'))
         if self.watch_btn.isChecked():
             self.watch_btn.setChecked(False)
         self.win.tab_watch_changed(self)
@@ -377,7 +373,7 @@ class _Tabs(QTabWidget):
 
     def tabInserted(self, index: int) -> None:  # noqa: N802
         super().tabInserted(index)
-        btn = QToolButton(objectName="TabClose", toolTip="Close tab")
+        btn = QToolButton(objectName="TabClose", toolTip=tr('Close tab'))
         btn.setIcon(icon("x", C["muted"], 14))
         btn.setIconSize(QSize(14, 14))
         btn.setFixedSize(20, 20)
@@ -439,15 +435,14 @@ class MainWindow(QMainWindow):
         qc = QWidget(objectName="Toolbar")
         ql = QHBoxLayout(qc)
         ql.setContentsMargins(10, 8, 10, 8)
-        self.sidebar_btn = QToolButton(toolTip="Show/hide the server list (Ctrl+B)")
+        self.sidebar_btn = QToolButton(toolTip=tr('Show/hide the server list (Ctrl+B)'))
         self.sidebar_btn.setIcon(icon("sidebar"))
         self.sidebar_btn.clicked.connect(self.toggle_sidebar)
         ql.addWidget(self.sidebar_btn)
-        self.quick = QLineEdit(placeholderText="Quick connect:  site or SSH host name   sftp://user@host/path   ftp://…   ftps://…   "
-                                               "(Ctrl+L)")
+        self.quick = QLineEdit(placeholderText=tr('Quick connect:  site or SSH host name   sftp://user@host/path   ftp://…   ftps://…   (Ctrl+L)'))
         self.quick.returnPressed.connect(self.quick_connect)
         ql.addWidget(self.quick, 1)
-        go = QPushButton("Connect", objectName="Primary")
+        go = QPushButton(tr('Connect'), objectName="Primary")
         go.clicked.connect(self.quick_connect)
         ql.addWidget(go)
         vl.addWidget(qc)
@@ -458,7 +453,7 @@ class MainWindow(QMainWindow):
         self.tabs.setDocumentMode(True)
         self.tabs.tabCloseRequested.connect(self.close_tab)
         self.welcome = self._build_welcome()
-        self.tabs.addTab(self.welcome, "Welcome")
+        self.tabs.addTab(self.welcome, tr('Welcome'))
         self.queue = QueueView(self.engine, settings)
         self.queue.summary.connect(self._queue_summary)
         vsplit = QSplitter(Qt.Vertical)
@@ -520,19 +515,19 @@ class MainWindow(QMainWindow):
             brand.addWidget(logo)
         bt = QVBoxLayout()
         bt.setSpacing(0)
-        bt.addWidget(QLabel("BlamixFiles", objectName="Brand", toolTip=f"Version {__version__}"))
-        bt.addWidget(QLabel("SFTP · FTP · S3 · SMB · Cloud", objectName="BrandSub", toolTip=f"Version {__version__}"))
+        bt.addWidget(QLabel("BlamixFiles", objectName="Brand", toolTip=tr('Version {0}', __version__)))
+        bt.addWidget(QLabel("SFTP · FTP · S3 · SMB · Cloud", objectName="BrandSub", toolTip=tr('Version {0}', __version__)))
         brand.addLayout(bt, 1)
         sl.addLayout(brand)
-        self.search = QLineEdit(placeholderText="Search sites", objectName="Search")
+        self.search = QLineEdit(placeholderText=tr('Search sites'), objectName="Search")
         self.search.textChanged.connect(self.reload_sites)
         sl.addWidget(self.search)
         row = QHBoxLayout()
-        row.addWidget(QLabel("SITES", objectName="SectionLabel"))
+        row.addWidget(QLabel(tr('SITES'), objectName="SectionLabel"))
         row.addStretch(1)
         add = QToolButton()
         add.setIcon(icon("plus"))
-        add.setToolTip("New site (Ctrl+N)")
+        add.setToolTip(tr('New site (Ctrl+N)'))
         add.clicked.connect(self.new_site)
         row.addWidget(add)
         sl.addLayout(row)
@@ -544,11 +539,11 @@ class MainWindow(QMainWindow):
         self.site_tree.setContextMenuPolicy(Qt.CustomContextMenu)
         self.site_tree.customContextMenuRequested.connect(self._site_menu)
         sl.addWidget(self.site_tree, 1)
-        coffee = QPushButton(icon("coffee", C["muted"]), "  Buy me a coffee", objectName="Ghost")
-        coffee.setToolTip("BlamixFiles is free. If it saves you time, a coffee keeps it going.")
+        coffee = QPushButton(icon("coffee", C["muted"]), tr('  Buy me a coffee'), objectName="Ghost")
+        coffee.setToolTip(tr('BlamixFiles is free. If it saves you time, a coffee keeps it going.'))
         coffee.clicked.connect(lambda: webbrowser.open(KOFI))
         ver = QPushButton(f"v{__version__}", objectName="Ghost")
-        ver.setToolTip("About BlamixFiles")
+        ver.setToolTip(tr('About BlamixFiles'))
         ver.setStyleSheet(f"color:{C['faint']}; font-size:8.5pt; padding:6px 8px;")
         ver.clicked.connect(self.about)
         bottom = QHBoxLayout()
@@ -562,25 +557,19 @@ class MainWindow(QMainWindow):
         w = QWidget()
         lay = QVBoxLayout(w)
         lay.setContentsMargins(60, 50, 60, 50)
-        lay.addWidget(QLabel("Welcome to BlamixFiles", objectName="H1"))
-        sub = QLabel("Double-click a site on the left, add one with <b>+</b>, or type an address in "
-                     "Quick connect.<br><br>"
-                     "• Drag files between the two panes (or from Explorer/Finder) to transfer them.<br>"
-                     "• Double-click a text file to edit it right here. <b>Ctrl+S</b> saves it back to the "
-                     "server.<br>"
-                     "• Moving from FileZilla or WinSCP? <b>File → Import</b> brings your sites over "
-                     "(BlamixShell servers too).")
+        lay.addWidget(QLabel(tr('Welcome to BlamixFiles'), objectName="H1"))
+        sub = QLabel(tr('Double-click a site on the left, add one with <b>+</b>, or type an address in Quick connect.<br><br>• Drag files between the two panes (or from Explorer/Finder) to transfer them.<br>• Double-click a text file to edit it right here. <b>Ctrl+S</b> saves it back to the server.<br>• Moving from FileZilla or WinSCP? <b>File → Import</b> brings your sites over (BlamixShell servers too).'))
         sub.setWordWrap(True)
         sub.setObjectName("Muted")
         lay.addWidget(sub)
         row = QHBoxLayout()
-        b1 = QPushButton(icon("plus", C["on_accent"]), " New site", objectName="Primary")
+        b1 = QPushButton(icon("plus", C["on_accent"]), tr(' New site'), objectName="Primary")
         b1.clicked.connect(self.new_site)
-        b2 = QPushButton(icon("import"), " Import sites")
+        b2 = QPushButton(icon("import"), tr(' Import sites'))
         im = QMenu(b2)
-        im.addAction("From FileZilla…", self.import_filezilla)
-        im.addAction("From WinSCP…", self.import_winscp)
-        im.addAction("From BlamixShell…", self.import_blamixshell)
+        im.addAction(tr('From FileZilla…'), self.import_filezilla)
+        im.addAction(tr('From WinSCP…'), self.import_winscp)
+        im.addAction(tr('From BlamixShell…'), self.import_blamixshell)
         b2.setMenu(im)
         row.addWidget(b1)
         row.addWidget(b2)
@@ -591,7 +580,7 @@ class MainWindow(QMainWindow):
 
     def _build_menu(self) -> None:
         mb = self.menuBar()
-        f = mb.addMenu("&File")
+        f = mb.addMenu(tr('&File'))
 
         def act(menu, text, slot, shortcut=None, ic=None):
             a = QAction(icon(ic) if ic else None, text, self) if ic else QAction(text, self)
@@ -600,73 +589,81 @@ class MainWindow(QMainWindow):
             a.triggered.connect(slot)
             menu.addAction(a)
             return a
-        act(f, "New site…", self.new_site, "Ctrl+N", "plus")
-        act(f, "Quick connect", lambda: (self.quick.setFocus(), self.quick.selectAll()), "Ctrl+L", "bolt")
-        act(f, "Command palette…", self.show_palette, "Ctrl+K", "search")
+        act(f, tr('New site…'), self.new_site, "Ctrl+N", "plus")
+        act(f, tr('Quick connect'), lambda: (self.quick.setFocus(), self.quick.selectAll()), "Ctrl+L", "bolt")
+        act(f, tr('Command palette…'), self.show_palette, "Ctrl+K", "search")
         f.addSeparator()
-        act(f, "Import from FileZilla…", self.import_filezilla, None, "import")
-        act(f, "Import from WinSCP…", self.import_winscp, None, "import")
-        act(f, "Import from BlamixShell…", self.import_blamixshell, None, "import")
-        act(f, "Import from PuTTY…", self.import_putty, None, "import")
-        act(f, "Import from SSH config…", self.import_ssh_config, None, "import")
+        act(f, tr('Import from FileZilla…'), self.import_filezilla, None, "import")
+        act(f, tr('Import from WinSCP…'), self.import_winscp, None, "import")
+        act(f, tr('Import from BlamixShell…'), self.import_blamixshell, None, "import")
+        act(f, tr('Import from PuTTY…'), self.import_putty, None, "import")
+        act(f, tr('Import from SSH config…'), self.import_ssh_config, None, "import")
         f.addSeparator()
         if keychain.available():
-            self.keychain_act = act(f, f"Unlock with {keychain.backend_name()}", self.toggle_keychain)
+            self.keychain_act = act(f, tr('Unlock with {0}', keychain.backend_name()), self.toggle_keychain)
             self.keychain_act.setCheckable(True)
-            self.keychain_act.setToolTip("Remember the master password in the OS secure store")
+            self.keychain_act.setToolTip(tr('Remember the master password in the OS secure store'))
             f.aboutToShow.connect(lambda: self.keychain_act.setChecked(self._keychain_saved()))
             f.addSeparator()
         if platform_ui.can_make_desktop_shortcut():
-            act(f, "Create desktop shortcut", self.make_desktop_shortcut)
+            act(f, tr('Create desktop shortcut'), self.make_desktop_shortcut)
             f.addSeparator()
-        act(f, "Close tab", lambda: self.close_tab(self.tabs.currentIndex()), "Ctrl+W")
-        act(f, "Quit", self.quit, "Ctrl+Q")
+        act(f, tr('Close tab'), lambda: self.close_tab(self.tabs.currentIndex()), "Ctrl+W")
+        act(f, tr('Quit'), self.quit, "Ctrl+Q")
         self._deploying: set[str] = set()
-        self.sync_menu = mb.addMenu("&Sync")
+        self.sync_menu = mb.addMenu(tr('&Sync'))
         self.reload_profiles()
-        v = mb.addMenu("&View")
-        act(v, "Show/hide transfer queue", lambda: self.queue.setVisible(not self.queue.isVisible()), "Ctrl+J")
-        act(v, "Switch between the two file lists", self.switch_pane, "F6")
-        act(v, "Transfer log…", self.show_transfer_log)
-        act(v, "Show/hide server list", self.toggle_sidebar, "Ctrl+B")
-        act(v, "Show/hide folder trees", self.toggle_trees, "Ctrl+T")
-        for key, label in (("notifications", "Notify when transfers finish or fail"),
-                           ("keep_in_tray", "Keep running in the tray when closed")):
+        v = mb.addMenu(tr('&View'))
+        act(v, tr('Show/hide transfer queue'), lambda: self.queue.setVisible(not self.queue.isVisible()), "Ctrl+J")
+        act(v, tr('Switch between the two file lists'), self.switch_pane, "F6")
+        act(v, tr('Transfer log…'), self.show_transfer_log)
+        act(v, tr('Show/hide server list'), self.toggle_sidebar, "Ctrl+B")
+        act(v, tr('Show/hide folder trees'), self.toggle_trees, "Ctrl+T")
+        for key, label in (("notifications", tr('Notify when transfers finish or fail')),
+                           ("keep_in_tray", tr('Keep running in the tray when closed'))):
             a = v.addAction(label)
             a.setCheckable(True)
             a.setChecked(bool(self.settings[key]))
             a.toggled.connect(lambda on, k=key: self._set_option(k, on))
-        tm = v.addMenu("Theme")
+        tm = v.addMenu(tr('Theme'))
         grp = QActionGroup(self)
         current = theme.canonical(self.settings["theme"])
         for name in theme.theme_names():
-            a = tm.addAction("Follow the system" if name == theme.SYSTEM else name)
+            a = tm.addAction(tr('Follow the system') if name == theme.SYSTEM else name)
             a.setCheckable(True)
             a.setChecked(name == current)
             a.triggered.connect(lambda _=False, n=name: self.set_theme(n))
             grp.addAction(a)
-        h = mb.addMenu("&Help")
-        act(h, "Check for updates", lambda: self.updates.check(manual=True), None, "refresh")
-        act(h, "Install update from file…", lambda: self.updates.from_file(), None, "import")
-        auto = act(h, "Check for updates automatically", self._set_auto_updates)
+        lm = v.addMenu(tr('Language'))
+        languages = QActionGroup(self)
+        for code, name in (("", tr('Follow the system')), *i18n.LANGUAGES.items()):
+            a = lm.addAction(name)
+            a.setCheckable(True)
+            a.setChecked(code == self.settings["language"])
+            a.triggered.connect(lambda _=False, c=code: self._set_language(c))
+            languages.addAction(a)
+        h = mb.addMenu(tr('&Help'))
+        act(h, tr('Check for updates'), lambda: self.updates.check(manual=True), None, "refresh")
+        act(h, tr('Install update from file…'), lambda: self.updates.from_file(), None, "import")
+        auto = act(h, tr('Check for updates automatically'), self._set_auto_updates)
         auto.setCheckable(True)
         auto.setChecked(updater.updates_allowed(self.settings))
         auto.setEnabled(updater.update_check_policy() is None)       # an admin policy can lock it
         h.addSeparator()
-        act(h, "BlamixFiles on GitHub", lambda: webbrowser.open(GITHUB), None, "github")
-        act(h, "Report a problem", lambda: webbrowser.open(GITHUB + "/issues"), None, "help")
-        act(h, "☕ Buy me a coffee", lambda: webbrowser.open(KOFI), None, "coffee")
-        act(h, f"Made by {COMPANY}", lambda: webbrowser.open(COMPANY_URL), None, "link")
-        act(h, "Diagnostics…", self.show_diagnostics, None, "help")
+        act(h, tr('BlamixFiles on GitHub'), lambda: webbrowser.open(GITHUB), None, "github")
+        act(h, tr('Report a problem'), lambda: webbrowser.open(GITHUB + "/issues"), None, "help")
+        act(h, tr('☕ Buy me a coffee'), lambda: webbrowser.open(KOFI), None, "coffee")
+        act(h, tr('Made by {0}', COMPANY), lambda: webbrowser.open(COMPANY_URL), None, "link")
+        act(h, tr('Diagnostics…'), self.show_diagnostics, None, "help")
         h.addSeparator()
-        act(h, "About BlamixFiles", self.about)
+        act(h, tr('About BlamixFiles'), self.about)
 
     def make_desktop_shortcut(self) -> None:
         err = platform_ui.create_desktop_shortcut()
         if err:
-            QMessageBox.warning(self, "Desktop shortcut", err)
+            QMessageBox.warning(self, tr('Desktop shortcut'), err)
         else:
-            self.show_message("Desktop shortcut created")
+            self.show_message(tr('Desktop shortcut created'))
 
     def _set_auto_updates(self, on: bool) -> None:
         self.settings["check_updates"] = bool(on)
@@ -696,11 +693,10 @@ class MainWindow(QMainWindow):
         self.settings.save()
         if not new or not seen:                       # (first run ever: nothing to compare against)
             return
-        box = QMessageBox(QMessageBox.Warning, "BlamixFiles", "BlamixFiles closed unexpectedly last time. "
-                          "Do you want to see the report (to send it with a problem report)?",
+        box = QMessageBox(QMessageBox.Warning, "BlamixFiles", tr('BlamixFiles closed unexpectedly last time. Do you want to see the report (to send it with a problem report)?'),
                           QMessageBox.Yes | QMessageBox.No, self)
-        box.button(QMessageBox.Yes).setText("Show the report")
-        box.button(QMessageBox.No).setText("Not now")
+        box.button(QMessageBox.Yes).setText(tr('Show the report'))
+        box.button(QMessageBox.No).setText(tr('Not now'))
         if box.exec() == QMessageBox.Yes:
             self.show_diagnostics(new[0].read_text(encoding="utf-8", errors="replace"))
 
@@ -726,7 +722,7 @@ class MainWindow(QMainWindow):
             w = self.tabs.widget(i)
             if isinstance(w, EditorTab):
                 w.restyle()
-        self.show_message(f"Theme: {theme.CURRENT}")
+        self.show_message(tr('Theme: {0}', theme.CURRENT))
 
     def _system_scheme_changed(self, *_args) -> None:
         if theme.canonical(self.settings["theme"]) == theme.SYSTEM:
@@ -741,20 +737,20 @@ class MainWindow(QMainWindow):
         if not self.keychain_account or self._keychain_saved():
             keychain.delete(self.keychain_account)
             return
-        pw, ok = QInputDialog.getText(self, "Unlock automatically", f"Master password to store in {name}:",
+        pw, ok = QInputDialog.getText(self, tr('Unlock automatically'), tr('Master password to store in {0}:', name),
                                       QLineEdit.Password)
         if not ok:
             return
         try:
             Vault.open(self.store.vault.path, pw)
         except WrongPassword:
-            QMessageBox.warning(self, "Unlock automatically", "Wrong master password.")
+            QMessageBox.warning(self, tr('Unlock automatically'), tr('Wrong master password.'))
             return
         except Exception as e:  # noqa: BLE001
-            QMessageBox.warning(self, "Unlock automatically", str(e))
+            QMessageBox.warning(self, tr('Unlock automatically'), str(e))
             return
         if not keychain.save(self.keychain_account, pw):
-            QMessageBox.warning(self, "Unlock automatically", f"Couldn't store the password in {name}.")
+            QMessageBox.warning(self, tr('Unlock automatically'), tr("Couldn't store the password in {0}.", name))
 
     def show_palette(self) -> None:
         from .palette import CommandPalette
@@ -766,30 +762,30 @@ class MainWindow(QMainWindow):
             site = self.store.sites.get(b["site_id"]) if b["site_id"] else None
             if b["site_id"] and site is None:
                 continue
-            where = site.label if site else "This computer"
-            entries.append((b["path"], f"bookmark · {where}", lambda b=b: self.open_bookmark(b), "star"))
+            where = site.label if site else tr('This computer')
+            entries.append((b["path"], tr('bookmark · {0}', where), lambda b=b: self.open_bookmark(b), "star"))
         for p in self.store.sync_profiles:
             if p["site_id"] in self.store.sites:
-                entries.append((p["name"], "sync profile", lambda p=p: self.run_profile(p), "sync"))
+                entries.append((p["name"], tr('sync profile'), lambda p=p: self.run_profile(p), "sync"))
         for d in self.store.deploy_profiles:
             if d["site_id"] in self.store.sites:
-                entries.append((d["name"], "release deploy", lambda d=d: self.run_deploy(d), "upload"))
-        actions = [("New site", self.new_site, "plus"), ("Compare & sync current tab", self.open_sync, "sync"),
-                   ("Import from FileZilla", self.import_filezilla, "import"),
-                   ("Import from WinSCP", self.import_winscp, "import"),
-                   ("Import from BlamixShell", self.import_blamixshell, "import"),
-                   ("Import from PuTTY", self.import_putty, "import"),
-                   ("Import from SSH config", self.import_ssh_config, "import"),
-                   ("Watch local folder & upload changes (current tab)", self.toggle_watch, "eye"),
-                   ("Transfer log", self.show_transfer_log, "download"),
-                   ("Show/hide server list", self.toggle_sidebar, "sidebar"),
-                   ("Show/hide folder trees", self.toggle_trees, "folder"),
-                   ("Show/hide transfer queue", lambda: self.queue.setVisible(not self.queue.isVisible()), "download"),
-                   ("Pause/resume transfers", self.queue._toggle_pause, "pause"),
-                   ("Retry failed transfers", lambda: self.engine.retry(), "retry"),
-                   ("Check for updates", lambda: self.updates.check(manual=True), "refresh"),
-                   ("Install update from file", lambda: self.updates.from_file(), "import"),
-                   ("Buy me a coffee", lambda: webbrowser.open(KOFI), "coffee")]
+                entries.append((d["name"], tr('release deploy'), lambda d=d: self.run_deploy(d), "upload"))
+        actions = [(tr('New site'), self.new_site, "plus"), (tr('Compare & sync current tab'), self.open_sync, "sync"),
+                   (tr('Import from FileZilla'), self.import_filezilla, "import"),
+                   (tr('Import from WinSCP'), self.import_winscp, "import"),
+                   (tr('Import from BlamixShell'), self.import_blamixshell, "import"),
+                   (tr('Import from PuTTY'), self.import_putty, "import"),
+                   (tr('Import from SSH config'), self.import_ssh_config, "import"),
+                   (tr('Watch local folder & upload changes (current tab)'), self.toggle_watch, "eye"),
+                   (tr('Transfer log'), self.show_transfer_log, "download"),
+                   (tr('Show/hide server list'), self.toggle_sidebar, "sidebar"),
+                   (tr('Show/hide folder trees'), self.toggle_trees, "folder"),
+                   (tr('Show/hide transfer queue'), lambda: self.queue.setVisible(not self.queue.isVisible()), "download"),
+                   (tr('Pause/resume transfers'), self.queue._toggle_pause, "pause"),
+                   (tr('Retry failed transfers'), lambda: self.engine.retry(), "retry"),
+                   (tr('Check for updates'), lambda: self.updates.check(manual=True), "refresh"),
+                   (tr('Install update from file'), lambda: self.updates.from_file(), "import"),
+                   (tr('Buy me a coffee'), lambda: webbrowser.open(KOFI), "coffee")]
         entries += [(t, "action", cb, ic) for t, cb, ic in actions]
         pal = CommandPalette(entries, self, anchor=self.quick)
         pal.quick_connect = lambda text: (self.quick.setText(text), self.quick_connect())
@@ -801,7 +797,7 @@ class MainWindow(QMainWindow):
             if isinstance(tab, SiteTab):
                 tab.local.open_dir(b["path"])
             else:
-                self.show_message("Open a site tab first: local bookmarks open in its left pane.", True)
+                self.show_message(tr('Open a site tab first: local bookmarks open in its left pane.'), True)
             return
         site = self.store.sites.get(b["site_id"])
         tab = next((t for t in self.site_tabs() if t.remote_session.site.id == b["site_id"]), None)
@@ -844,39 +840,39 @@ class MainWindow(QMainWindow):
     def reload_profiles(self) -> None:
         m = self.sync_menu
         m.clear()
-        a = m.addAction(icon("sync"), "Compare && sync current tab…", lambda: self.open_sync())
+        a = m.addAction(icon("sync"), tr('Compare && sync current tab…'), lambda: self.open_sync())
         a.setShortcut(QKeySequence("Ctrl+Shift+S"))
-        rm = m.addMenu(icon("upload"), "Release deploy")
-        rm.addAction("New release deploy…", lambda: self.edit_deploy())
+        rm = m.addMenu(icon("upload"), tr('Release deploy'))
+        rm.addAction(tr('New release deploy…'), lambda: self.edit_deploy())
         for d in self.store.deploy_profiles:
             sub = rm.addMenu(d["name"])
-            sub.addAction("Deploy now", lambda d=d: self.run_deploy(d))
-            sub.addAction("Roll back to the previous release", lambda d=d: self.run_deploy(d, back=True))
-            sub.addAction("Edit…", lambda d=d: self.edit_deploy(d))
-            sub.addAction("Delete", lambda d=d: self._delete_deploy(d["name"]))
-        w = m.addAction(icon("eye"), "Watch local folder && upload changes", self.toggle_watch)
+            sub.addAction(tr('Deploy now'), lambda d=d: self.run_deploy(d))
+            sub.addAction(tr('Roll back to the previous release'), lambda d=d: self.run_deploy(d, back=True))
+            sub.addAction(tr('Edit…'), lambda d=d: self.edit_deploy(d))
+            sub.addAction(tr('Delete'), lambda d=d: self._delete_deploy(d["name"]))
+        w = m.addAction(icon("eye"), tr('Watch local folder && upload changes'), self.toggle_watch)
         w.setShortcut(QKeySequence("Ctrl+Shift+W"))
         profiles = self.store.sync_profiles
         if profiles:
             m.addSeparator()
             for p in profiles:
                 site = self.store.sites.get(p["site_id"])
-                label = f"{p['name']}   ({site.label if site else 'site deleted'})"
+                label = f"{p['name']}   ({(site.label if site else tr('site deleted'))})"
                 act = m.addAction(icon("star"), label, lambda p=p: self.run_profile(p))
                 act.setEnabled(site is not None)
             m.addSeparator()
             from ..core import schedule as SC
             if SC.available():
-                sm = m.addMenu(icon("bolt"), "Schedule profile")
+                sm = m.addMenu(icon("bolt"), tr('Schedule profile'))
                 planned = SC.listing()
                 for p in profiles:
                     when = planned.get(p["name"], "")
                     sm.addAction(p["name"] + (f"   ({when})" if when else ""),
                                  lambda p=p, when=when: self.schedule_profile(p["name"], when))
-            um = m.addMenu(icon("retry"), "Undo last sync")
+            um = m.addMenu(icon("retry"), tr('Undo last sync'))
             for p in profiles:
                 um.addAction(p["name"], lambda p=p: self.undo_sync(p))
-            dm = m.addMenu(icon("trash"), "Delete profile")
+            dm = m.addMenu(icon("trash"), tr('Delete profile'))
             for p in profiles:
                 dm.addAction(p["name"], lambda p=p: self._delete_profile(p["name"]))
 
@@ -897,7 +893,7 @@ class MainWindow(QMainWindow):
                 cleanup = S.finish(plan, jobs, site, self.engine.connector, LocalBackend())
                 problem = bool(cleanup.skipped or cleanup.errors)
                 if cleanup.deleted or problem:
-                    on_ui(lambda: (self.show_message(f"Sync: {cleanup.summary()}", problem), refresh()))
+                    on_ui(lambda: (self.show_message(tr('Sync: {0}', cleanup.summary()), problem), refresh()))
                 for note in (cleanup.history_error, cleanup.rollback_error):
                     if note:
                         on_ui(lambda note=note: self.show_message(note, True))
@@ -909,7 +905,7 @@ class MainWindow(QMainWindow):
                               files=sum(j.status == E.DONE for j in jobs),
                               bytes=sum(j.size for j in jobs if j.status == E.DONE), failed=failed)
                 notes = S.run_hooks(name, command, webhook, result)
-                on_ui(lambda: self.show_message(f"After sync “{name}”: " + "; ".join(notes)))
+                on_ui(lambda: self.show_message(tr('After sync “{0}”: ', name) + "; ".join(notes)))
             threading.Thread(target=work, daemon=True, name="sync-finish").start()
         timer.timeout.connect(check)
         timer.start()
@@ -920,7 +916,7 @@ class MainWindow(QMainWindow):
         from .tools import DeployDialog
         sites = sorted((s for s in self.store.sites.values() if s.is_ssh), key=lambda s: s.label.lower())
         if not sites:
-            self.show_message("Release deploy needs a saved SFTP or SCP site", True)
+            self.show_message(tr('Release deploy needs a saved SFTP or SCP site'), True)
             return
         if p:
             data = D.DeployProfile.from_dict(p)
@@ -945,12 +941,12 @@ class MainWindow(QMainWindow):
         if site is None:
             return
         if prof.name in self._deploying:
-            self.show_message(f"“{prof.name}” is already being deployed", True)
+            self.show_message(tr('“{0}” is already being deployed', prof.name), True)
             return
-        what = "Go back to the previous release" if back else "Deploy"
+        what = tr('Go back to the previous release') if back else tr('Deploy')
         if (back or site.production) and QMessageBox.question(
                 self, what, f"{what}: “{prof.name}”\n\n{site.label}:{prof.remote_dir}"
-                + ("\n\nThis is a PRODUCTION server." if site.production else "")) != QMessageBox.Yes:
+                + (tr('\n\nThis is a PRODUCTION server.') if site.production else "")) != QMessageBox.Yes:
             return
         self._deploying.add(prof.name)
 
@@ -964,19 +960,18 @@ class MainWindow(QMainWindow):
                     result = D.rollback(prof, b, log) if back else D.deploy(prof, site, b, self.engine, log)
                 finally:
                     b.close()
-                text = f"{prof.name}: now on release {result.release}"
+                text = tr('{0}: now on release {1}', prof.name, result.release)
                 if result.warnings:
                     text += ". " + "; ".join(result.warnings)
                 problem = any("failed" in w or "didn't run" in w for w in result.warnings)
             except Exception as e:  # noqa: BLE001
-                text, problem = f"{prof.name}: not switched. {friendly(e)}", True
+                text, problem = tr('{0}: not switched. {1}', prof.name, friendly(e)), True
             self._deploying.discard(prof.name)
             on_ui(lambda: self.show_message(text, problem))
         threading.Thread(target=work, daemon=True, name="deploy").start()
 
     def _delete_deploy(self, name: str) -> None:
-        if QMessageBox.question(self, "Delete deploy", f"Delete the deploy “{name}”? Nothing on the "
-                                "server is touched.") == QMessageBox.Yes:
+        if QMessageBox.question(self, tr('Delete deploy'), tr('Delete the deploy “{0}”? Nothing on the server is touched.', name)) == QMessageBox.Yes:
             self.store.delete_deploy(name)
             self.reload_profiles()
 
@@ -989,13 +984,11 @@ class MainWindow(QMainWindow):
             return
         items = rollback.runs(rollback.key_for(site, p["local_dir"], p["remote_dir"]))
         if not items:
-            self.show_message(f"Nothing to undo for “{p['name']}”: it has no run with a rollback folder", True)
+            self.show_message(tr('Nothing to undo for “{0}”: it has no run with a rollback folder', p['name']), True)
             return
-        warn = f"\n\n{site.label} is a PRODUCTION server." if site.production else ""
-        if QMessageBox.question(self, "Undo last sync",
-                                f"Undo the sync of “{p['name']}” from {items[-1]['stamp']}?\n\nFiles it "
-                                "replaced or deleted are put back, and files it added are removed. Anything "
-                                f"changed since is left alone.{warn}") != QMessageBox.Yes:
+        warn = tr('\n\n{0} is a PRODUCTION server.', site.label) if site.production else ""
+        if QMessageBox.question(self, tr('Undo last sync'),
+                                tr('Undo the sync of “{0}” from {1}?\n\nFiles it replaced or deleted are put back, and files it added are removed. Anything changed since is left alone.{2}', p['name'], items[-1]['stamp'], warn)) != QMessageBox.Yes:
             return
 
         def work() -> None:
@@ -1005,10 +998,10 @@ class MainWindow(QMainWindow):
                     out = S.undo_last(site, p["local_dir"], p["remote_dir"], remote, LocalBackend())
                 finally:
                     remote.close()
-                text = f"Undo “{p['name']}”: " + (out.summary() if out else "nothing to undo")
+                text = tr('Undo “{0}”: ', p['name']) + (out.summary() if out else tr('nothing to undo'))
                 problem = bool(out and (out.errors or out.kept))
             except Exception as e:  # noqa: BLE001
-                text, problem = f"Undo “{p['name']}” failed: {friendly(e)}", True
+                text, problem = tr('Undo “{0}” failed: {1}', p['name'], friendly(e)), True
             on_ui(lambda: self.show_message(text, problem))
         threading.Thread(target=work, daemon=True, name="sync-undo").start()
 
@@ -1022,16 +1015,16 @@ class MainWindow(QMainWindow):
         try:
             if when is None:
                 SC.remove(name)
-                self.show_message(f"“{name}” no longer runs on a schedule")
+                self.show_message(tr('“{0}” no longer runs on a schedule', name))
             else:
                 SC.install(name, when)
-                self.show_message(f"“{name}” will sync {when.describe()}")
+                self.show_message(tr('“{0}” will sync {1}', name, when.describe()))
         except (OSError, ValueError) as e:
-            QMessageBox.warning(self, "Schedule", f"Couldn't set up the schedule:\n{e}")
+            QMessageBox.warning(self, tr('Schedule'), tr("Couldn't set up the schedule:\n{0}", e))
         self.reload_profiles()
 
     def _delete_profile(self, name: str) -> None:
-        if QMessageBox.question(self, "Delete profile", f"Delete the sync profile “{name}”?") == QMessageBox.Yes:
+        if QMessageBox.question(self, tr('Delete profile'), tr('Delete the sync profile “{0}”?', name)) == QMessageBox.Yes:
             self.store.delete_profile(name)
             self.reload_profiles()
 
@@ -1039,10 +1032,10 @@ class MainWindow(QMainWindow):
         from .sync_dialog import SyncDialog
         tab = tab or self.tabs.currentWidget()
         if not isinstance(tab, SiteTab):
-            self.show_message("Open a site first: sync compares the two folders of a site tab.", True)
+            self.show_message(tr('Open a site first: sync compares the two folders of a site tab.'), True)
             return
         if tab.local.in_archive():
-            self.show_message("Leave the archive first: sync compares two folders.", True)
+            self.show_message(tr('Leave the archive first: sync compares two folders.'), True)
             return
         SyncDialog(self, tab, profile, auto_compare=auto).exec()
 
@@ -1100,24 +1093,24 @@ class MainWindow(QMainWindow):
         m = QMenu(self)
         if sid:
             s = self.store.sites[sid]
-            m.addAction(icon("plug"), "Connect", lambda: self.open_site(s))
-            m.addAction(icon("edit"), "Edit…", lambda: self.edit_site(s))
-            m.addAction(icon("copy"), "Duplicate", lambda: self._duplicate(s))
+            m.addAction(icon("plug"), tr('Connect'), lambda: self.open_site(s))
+            m.addAction(icon("edit"), tr('Edit…'), lambda: self.edit_site(s))
+            m.addAction(icon("copy"), tr('Duplicate'), lambda: self._duplicate(s))
             if s.is_ssh:
-                m.addAction(icon("lock"), "Set up key login…", lambda: self.setup_key(s))
+                m.addAction(icon("lock"), tr('Set up key login…'), lambda: self.setup_key(s))
                 from .terminal import find_blamixshell
                 if find_blamixshell(self.settings["blamixshell_path"]):
-                    m.addAction(icon("terminal"), "Open in BlamixShell", lambda: self.open_in_blamixshell(s))
+                    m.addAction(icon("terminal"), tr('Open in BlamixShell'), lambda: self.open_in_blamixshell(s))
             m.addSeparator()
-            m.addAction(icon("trash", C["danger"]), "Delete", lambda: self.delete_site(s))
+            m.addAction(icon("trash", C["danger"]), tr('Delete'), lambda: self.delete_site(s))
         else:
-            m.addAction(icon("plus"), "New site…", self.new_site)
+            m.addAction(icon("plus"), tr('New site…'), self.new_site)
         m.exec(self.site_tree.viewport().mapToGlobal(pos))
 
     def open_in_blamixshell(self, site) -> None:
         from .terminal import open_in_blamixshell
         err = open_in_blamixshell(site, lambda sid: self.store.sites.get(sid), self.settings["blamixshell_path"])
-        self.show_message(err or f"Opening {site.label} in BlamixShell …", bool(err))
+        self.show_message(err or tr('Opening {0} in BlamixShell …', site.label), bool(err))
 
     def setup_key(self, site) -> None:
         from .tools import KeySetupDialog
@@ -1144,7 +1137,7 @@ class MainWindow(QMainWindow):
         self.reload_sites()
 
     def delete_site(self, s: Site) -> None:
-        if QMessageBox.question(self, "Delete site", f"Delete “{s.label}” from your vault?") == QMessageBox.Yes:
+        if QMessageBox.question(self, tr('Delete site'), tr('Delete “{0}” from your vault?', s.label)) == QMessageBox.Yes:
             self.store.delete(s.id)
             self.reload_sites()
             self.reload_profiles()
@@ -1163,75 +1156,72 @@ class MainWindow(QMainWindow):
         default = filezilla_default_path()
         path = str(default) if default.exists() else ""
         if not path:
-            path, _ = QFileDialog.getOpenFileName(self, "FileZilla sitemanager.xml", str(default.parent),
-                                                  "FileZilla sites (sitemanager.xml *.xml)")
+            path, _ = QFileDialog.getOpenFileName(self, tr('FileZilla sitemanager.xml'), str(default.parent),
+                                                  tr('FileZilla sites (sitemanager.xml *.xml)'))
         if not path:
             return
         try:
             sites = import_filezilla(path)
         except Exception as e:  # noqa: BLE001
-            QMessageBox.warning(self, "Import", f"Could not read {path}:\n{e}")
+            QMessageBox.warning(self, tr('Import'), tr('Could not read {0}:\n{1}', path, e))
             return
         added = self.store.import_sites(sites)
         self.reload_sites()
         with_pw = sum(1 for s in sites if s.password)
         QMessageBox.information(
-            self, "Imported from FileZilla",
-            f"Imported {added} new site(s) from\n{path}\n\n"
-            + (f"{with_pw} saved password(s) are now encrypted in your BlamixFiles vault. "
-               "FileZilla keeps its own copy in that file (unencrypted unless you set a master "
-               "password there), so consider removing it." if with_pw else ""))
+            self, tr('Imported from FileZilla'),
+            tr('Imported {0} new site(s) from\n{1}\n\n', added, path)
+            + (tr('{0} saved password(s) are now encrypted in your BlamixFiles vault. FileZilla keeps its own copy in that file (unencrypted unless you set a master password there), so consider removing it.', with_pw) if with_pw else ""))
 
     def _imported(self, app: str, where: str, sites: list, notes: list[str]) -> None:
         added = self.store.import_sites(sites)
         self.reload_sites()
         with_pw = sum(1 for x in sites if x.password)
-        msg = f"Imported {added} new site(s) from {where}"
+        msg = tr('Imported {0} new site(s) from {1}', added, where)
         if len(sites) - added:
-            msg += f" ({len(sites) - added} already here)"
+            msg += tr(' ({0} already here)', len(sites) - added)
         msg += "."
         if with_pw:
-            msg += f"\n\n{with_pw} saved password(s) are now encrypted in your BlamixFiles vault."
+            msg += tr('\n\n{0} saved password(s) are now encrypted in your BlamixFiles vault.', with_pw)
         if notes:
             msg += "\n\n" + "\n".join("• " + n for n in notes[:12])
             if len(notes) > 12:
-                msg += f"\n… and {len(notes) - 12} more"
-        QMessageBox.information(self, f"Imported from {app}", msg)
+                msg += tr('\n… and {0} more', len(notes) - 12)
+        QMessageBox.information(self, tr('Imported from {0}', app), msg)
 
     def import_putty(self) -> None:
         from .. import importers as I
-        src = I.putty_default_source() or QFileDialog.getExistingDirectory(self, "PuTTY sessions folder")
+        src = I.putty_default_source() or QFileDialog.getExistingDirectory(self, tr('PuTTY sessions folder'))
         if not src:
             return
         try:
             sites, notes = I.import_putty(src)
         except Exception as e:  # noqa: BLE001
-            QMessageBox.warning(self, "Import from PuTTY", str(e))
+            QMessageBox.warning(self, tr('Import from PuTTY'), str(e))
             return
-        self._imported("PuTTY", "the Windows registry" if src == "registry" else src, sites, notes)
+        self._imported("PuTTY", tr('the Windows registry') if src == "registry" else src, sites, notes)
 
     def import_ssh_config(self) -> None:
         from .. import importers as I
         default = I.ssh_config_path()
         path = str(default) if default.is_file() else \
-            QFileDialog.getOpenFileName(self, "SSH config file", str(default.parent))[0]
+            QFileDialog.getOpenFileName(self, tr('SSH config file'), str(default.parent))[0]
         if not path:
             return
         try:
             sites, notes = I.import_ssh_config(path)
         except Exception as e:  # noqa: BLE001
-            QMessageBox.warning(self, "Import from SSH config", str(e))
+            QMessageBox.warning(self, tr('Import from SSH config'), str(e))
             return
-        self._imported("SSH config", path, sites, notes)
+        self._imported(tr('SSH config'), path, sites, notes)
 
     def import_winscp(self) -> None:
         from .. import importers as I
         src = I.winscp_default_source()
         if src == "registry":
             r = QMessageBox.question(
-                self, "Import from WinSCP",
-                "Read the sessions WinSCP keeps in the Windows registry?\n\n"
-                "Choose No to pick a WinSCP.ini file instead.",
+                self, tr('Import from WinSCP'),
+                tr('Read the sessions WinSCP keeps in the Windows registry?\n\nChoose No to pick a WinSCP.ini file instead.'),
                 QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel)
             if r == QMessageBox.Cancel:
                 return
@@ -1239,15 +1229,15 @@ class MainWindow(QMainWindow):
                 src = ""
         if not src:
             src, _ = QFileDialog.getOpenFileName(self, "WinSCP.ini", os.path.expanduser("~"),
-                                                 "WinSCP settings (WinSCP.ini *.ini)")
+                                                 tr('WinSCP settings (WinSCP.ini *.ini)'))
             if not src:
                 return
         try:
             sites, notes = I.import_winscp(src)
         except Exception as e:  # noqa: BLE001 (shown to the user)
-            QMessageBox.warning(self, "Import from WinSCP", f"Couldn't read the WinSCP sessions:\n{e}")
+            QMessageBox.warning(self, tr('Import from WinSCP'), tr("Couldn't read the WinSCP sessions:\n{0}", e))
             return
-        self._imported("WinSCP", "the Windows registry" if src == "registry" else src, sites, notes)
+        self._imported("WinSCP", tr('the Windows registry') if src == "registry" else src, sites, notes)
 
     def import_blamixshell(self) -> None:
         from PySide6.QtWidgets import QInputDialog
@@ -1256,13 +1246,13 @@ class MainWindow(QMainWindow):
         found = I.blamixshell_default_path()
         path = str(found) if found else ""
         if not path:
-            path, _ = QFileDialog.getOpenFileName(self, "BlamixShell vault", os.path.expanduser("~"),
-                                                  "BlamixShell vault (vault.sdv *.sdv)")
+            path, _ = QFileDialog.getOpenFileName(self, tr('BlamixShell vault'), os.path.expanduser("~"),
+                                                  tr('BlamixShell vault (vault.sdv *.sdv)'))
             if not path:
                 return
         while True:
-            pw, ok = QInputDialog.getText(self, "Import from BlamixShell",
-                                          f"BlamixShell master password for\n{path}:", QLineEdit.Password)
+            pw, ok = QInputDialog.getText(self, tr('Import from BlamixShell'),
+                                          tr('BlamixShell master password for\n{0}:', path), QLineEdit.Password)
             if not ok:
                 return
             try:
@@ -1270,11 +1260,11 @@ class MainWindow(QMainWindow):
                 break
             except I.ImportError_ as e:
                 if "password" not in str(e).lower():
-                    QMessageBox.warning(self, "Import from BlamixShell", str(e))
+                    QMessageBox.warning(self, tr('Import from BlamixShell'), str(e))
                     return
-                QMessageBox.warning(self, "Import from BlamixShell", str(e))
+                QMessageBox.warning(self, tr('Import from BlamixShell'), str(e))
             except Exception as e:  # noqa: BLE001
-                QMessageBox.warning(self, "Import from BlamixShell", f"Couldn't read the vault:\n{e}")
+                QMessageBox.warning(self, tr('Import from BlamixShell'), tr("Couldn't read the vault:\n{0}", e))
                 return
         self._imported("BlamixShell", path, sites, notes)
 
@@ -1340,13 +1330,13 @@ class MainWindow(QMainWindow):
         self.external_btn.setVisible(n > 0)
         if not n:
             return
-        self.external_btn.setText(f"✎ {n} file{'s' if n != 1 else ''} open in other apps")
+        self.external_btn.setText(tr('✎ {0} file(s) open in other apps', n))
         m = QMenu(self.external_btn)
         for e in list(self.external.edits.edits):
             sub = m.addMenu(f"{e.name}   ({e.site.label})")
-            sub.addAction("Open again", lambda e=e: self.external._launch(e))
-            sub.addAction("Upload now", lambda e=e: self.external._upload(e))
-            sub.addAction("Stop watching", lambda e=e: self.external.stop(e))
+            sub.addAction(tr('Open again'), lambda e=e: self.external._launch(e))
+            sub.addAction(tr('Upload now'), lambda e=e: self.external._upload(e))
+            sub.addAction(tr('Stop watching'), lambda e=e: self.external.stop(e))
         self.external_btn.setMenu(m)
 
     def toggle_watch(self) -> None:
@@ -1354,7 +1344,14 @@ class MainWindow(QMainWindow):
         if isinstance(tab, SiteTab):
             tab.watch_btn.toggle()
         else:
-            self.show_message("Open a site tab first.", True)
+            self.show_message(tr('Open a site tab first.'), True)
+
+    def _set_language(self, code: str) -> None:
+        if code == self.settings["language"]:
+            return
+        self.settings["language"] = code
+        self.settings.save()
+        QMessageBox.information(self, tr('Language'), tr('The language changes the next time BlamixFiles starts.'))
 
     def _set_option(self, key: str, on: bool) -> None:
         self.settings[key] = on
@@ -1368,7 +1365,7 @@ class MainWindow(QMainWindow):
         site = tab.site
         if tab.watcher is not None:
             self.tabs.setTabIcon(i, icon("eye", C["ok"], 16))
-            self.tabs.setTabToolTip(i, f"{site.address}\nWatching {tab.local.path}")
+            self.tabs.setTabToolTip(i, tr('{0}\nWatching {1}', site.address, tab.local.path))
         else:
             self.tabs.setTabIcon(i, icon("server", site.color or (C["danger"] if site.production else C["muted"]), 16))
             self.tabs.setTabToolTip(i, site.address)
@@ -1383,7 +1380,7 @@ class MainWindow(QMainWindow):
         if w is None:
             return
         if isinstance(w, EditorTab) and w.dirty:
-            r = QMessageBox.question(self, "Unsaved changes", f"Save changes to {w.name}?",
+            r = QMessageBox.question(self, tr('Unsaved changes'), tr('Save changes to {0}?', w.name),
                                      QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel)
             if r == QMessageBox.Cancel:
                 return
@@ -1395,15 +1392,14 @@ class MainWindow(QMainWindow):
                        if isinstance(self.tabs.widget(i), EditorTab)
                        and self.tabs.widget(i).session is w.remote_session]
             if any(e.dirty for e in editors):
-                QMessageBox.information(self, "Unsaved changes",
-                                        "Save or close the files you're editing on this site first.")
+                QMessageBox.information(self, tr('Unsaved changes'),
+                                        tr("Save or close the files you're editing on this site first."))
                 return
             busy = [j for j in self.engine.jobs
                     if j.site.id == w.remote_session.site.id and j.status in (E.QUEUED, E.RUNNING)]
             if busy and QMessageBox.question(
-                    self, "Transfers running",
-                    f"{len(busy)} transfer(s) for {w.site.label} haven't finished. "
-                    "Close the tab and cancel them?") != QMessageBox.Yes:
+                    self, tr('Transfers running'),
+                    tr("{0} transfer(s) for {1} haven't finished. Close the tab and cancel them?", len(busy), w.site.label)) != QMessageBox.Yes:
                 return
             for j in busy:
                 self.engine.cancel(j.id)
@@ -1414,7 +1410,7 @@ class MainWindow(QMainWindow):
             w.close()
         self.tabs.removeTab(index)
         if self.tabs.count() == 0:
-            self.tabs.addTab(self.welcome, "Welcome")
+            self.tabs.addTab(self.welcome, tr('Welcome'))
 
     def site_tabs(self) -> list[SiteTab]:
         return [self.tabs.widget(i) for i in range(self.tabs.count()) if isinstance(self.tabs.widget(i), SiteTab)]
@@ -1469,19 +1465,19 @@ class MainWindow(QMainWindow):
             first = next(iter(self.batch.failures()), None)
             if first is not None and not self._said_failure:        # don't wait for the rest to say so
                 self._said_failure = True
-                self.notify("A transfer failed", f"{first.name}: {first.error}", True)
+                self.notify(tr('A transfer failed'), f"{first.name}: {first.error}", True)
             return
         self._batch_timer.stop()
         self._said_failure = False
         taskbar.show(self, None)
         if not summary.worth_saying:
             return
-        done = f"{summary.done} file(s) transferred" if summary.done else ""
+        done = tr('{0} file(s) transferred', summary.done) if summary.done else ""
         if summary.failed:
             why = f"{summary.first_failed}: {summary.error}"
-            self.notify(f"{summary.failed} transfer(s) failed", "\n".join(p for p in (why, done) if p), True)
+            self.notify(tr('{0} transfer(s) failed', summary.failed), "\n".join(p for p in (why, done) if p), True)
         else:
-            self.notify("Transfers finished", done)
+            self.notify(tr('Transfers finished'), done)
 
     def bring_back(self) -> None:
         QApplication.instance().setQuitOnLastWindowClosed(True)
@@ -1513,11 +1509,10 @@ class MainWindow(QMainWindow):
         watching = [t for t in self.site_tabs() if t.watcher is not None]
         if not watching:
             return False
-        box = QMessageBox(QMessageBox.Question, "Folder watch running",
-                          f"{len(watching)} folder watch(es) are running. Keep BlamixFiles running in the "
-                          "tray so they carry on?", parent=self)
-        keep = box.addButton("Keep running", QMessageBox.AcceptRole)
-        box.addButton("Quit", QMessageBox.DestructiveRole)
+        box = QMessageBox(QMessageBox.Question, tr('Folder watch running'),
+                          tr('{0} folder watch(es) are running. Keep BlamixFiles running in the tray so they carry on?', len(watching)), parent=self)
+        keep = box.addButton(tr('Keep running'), QMessageBox.AcceptRole)
+        box.addButton(tr('Quit'), QMessageBox.DestructiveRole)
         box.exec()
         return box.clickedButton() is keep
 
@@ -1576,18 +1571,18 @@ class MainWindow(QMainWindow):
             QApplication.instance().setQuitOnLastWindowClosed(False)    # a dialog closing mustn't end us
             e.ignore()
             self.hide()
-            self.tray.notify("BlamixFiles is still running", "Click the tray icon to bring it back.")
+            self.tray.notify(tr('BlamixFiles is still running'), tr('Click the tray icon to bring it back.'))
             return
         dirty = self.unsaved_editors()
         busy = self.engine.pending()
         if (dirty or busy) and not self.force_quit:
             parts = []
             if dirty:
-                parts.append(f"{len(dirty)} unsaved file(s)")
+                parts.append(tr('{0} unsaved file(s)', len(dirty)))
             if busy:
-                parts.append(f"{busy} transfer(s) not finished (saved sites resume next time)")
-            if QMessageBox.question(self, "Quit BlamixFiles?", " and ".join(parts).capitalize()
-                                    + ". Quit anyway?") != QMessageBox.Yes:
+                parts.append(tr('{0} transfer(s) not finished (saved sites resume next time)', busy))
+            if QMessageBox.question(self, tr('Quit BlamixFiles?'), tr(' and ').join(parts).capitalize()
+                                    + tr('. Quit anyway?')) != QMessageBox.Yes:
                 e.ignore()
                 return
         self.settings["window_geometry"] = bytes(self.saveGeometry().toBase64()).decode()

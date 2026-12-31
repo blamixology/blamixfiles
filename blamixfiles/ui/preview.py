@@ -19,6 +19,7 @@ from ..core.vfs import Cancelled
 from .bridge import Worker
 from .fmt import human_size, human_time
 from .theme import icon
+from .i18n import tr
 
 CACHE_BYTES = 64 * 1024 * 1024
 SHOWN_PX = 1600                       # pictures are decoded no bigger than this
@@ -95,12 +96,12 @@ class PreviewPanel(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(8, 6, 8, 6)
         head = QHBoxLayout()
-        self.name = QLabel("Preview", objectName="H2", wordWrap=True)
+        self.name = QLabel(tr('Preview'), objectName="H2", wordWrap=True)
         head.addWidget(self.name, 1)
         close = QToolButton()
         close.setIcon(icon("x"))
-        close.setToolTip("Close the preview (Space)")
-        close.setAccessibleName("Close the preview")
+        close.setToolTip(tr('Close the preview (Space)'))
+        close.setAccessibleName(tr('Close the preview'))
         close.clicked.connect(self.closed)
         head.addWidget(close)
         lay.addLayout(head)
@@ -113,7 +114,7 @@ class PreviewPanel(QWidget):
         self.text = QPlainTextEdit(readOnly=True)
         self.text.setFont(QFontDatabase.systemFont(QFontDatabase.FixedFont))
         self.text.setLineWrapMode(QPlainTextEdit.NoWrap)
-        self.text.setAccessibleName("Start of the file")
+        self.text.setAccessibleName(tr('Start of the file'))
         for w in (self.message, self.picture, self.text):
             self.stack.addWidget(w)
         lay.addWidget(self.stack, 1)
@@ -135,9 +136,9 @@ class PreviewPanel(QWidget):
         self._timer.stop()
         self.picture.full = QPixmap()
         if entry is None:
-            self.name.setText("Preview")
+            self.name.setText(tr('Preview'))
             self.info.setText("")
-            self._say("Select a file to preview it.")
+            self._say(tr('Select a file to preview it.'))
             return
         self.name.setText(entry.name)
         self.info.setText(self._describe(entry))
@@ -148,7 +149,7 @@ class PreviewPanel(QWidget):
             self._cache.move_to_end(self._key(session, entry))
             self._show(entry, cached)
             return
-        self._say("Loading …")
+        self._say(tr('Loading …'))
         self._timer.start()
 
     @staticmethod
@@ -159,11 +160,11 @@ class PreviewPanel(QWidget):
     def _describe(entry) -> str:
         parts = [] if entry.is_dir else [human_size(entry.size)]
         if entry.mtime:
-            parts.append(f"changed {human_time(entry.mtime)}")
+            parts.append(tr('changed {0}', human_time(entry.mtime)))
         if entry.perms:
             parts.append(entry.perms)
         if entry.is_link:
-            parts.append(f"link to {entry.link_target}" if entry.link_target else "link")
+            parts.append(tr('link to {0}', entry.link_target) if entry.link_target else tr('link'))
         return "  ·  ".join(parts)
 
     def _fetch(self) -> None:
@@ -234,19 +235,19 @@ class PreviewPanel(QWidget):
         elif result.kind == "image":
             image, size = _picture(result.data)
             if image.isNull():
-                self._say("This picture can't be read.")
+                self._say(tr("This picture can't be read."))
                 return
             self.picture.show_image(image)
             self.stack.setCurrentWidget(self.picture)
-            extra = f"{size.width()} × {size.height()} pixels"
+            extra = tr('{0} × {1} pixels', size.width(), size.height())
         elif result.kind == "pdf":
             image, pages = _first_page(result.data)
             if image.isNull():
-                self._say("This PDF can't be shown (damaged, or protected by a password).")
+                self._say(tr("This PDF can't be shown (damaged, or protected by a password)."))
                 return
             self.picture.show_image(image)
             self.stack.setCurrentWidget(self.picture)
-            extra = f"page 1 of {pages}"
+            extra = tr('page 1 of {0}', pages)
         else:
             self._say(result.note)
             return

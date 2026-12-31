@@ -16,6 +16,7 @@ from ..core.vfs import BackendError
 from ..core.backends import DEFAULT_PORTS, OPTIONAL_HOST, PROTOCOLS, STORAGE_CLASSES
 from ..models import COLORS, Site
 from .theme import C, icon, style_window
+from .i18n import tr
 
 
 class _Base(QDialog):
@@ -41,27 +42,25 @@ class UnlockDialog(_Base):
         badge = QLabel()
         badge.setPixmap(icon("lock", C["accent"], 34).pixmap(34, 34))
         lay.addWidget(badge)
-        h = QLabel("Create your vault" if create else "Unlock BlamixFiles", objectName="H1")
+        h = QLabel(tr('Create your vault') if create else tr('Unlock BlamixFiles'), objectName="H1")
         h.setStyleSheet("font-size:17pt; font-weight:600;")
         lay.addWidget(h)
         sub = QLabel(
-            "Sites, passwords and keys are encrypted with AES-256-GCM using a key derived from "
-            "this master password. There's no way to recover it if you forget it."
-            if create else "Enter your master password to decrypt your sites.")
+            tr("Sites, passwords and keys are encrypted with AES-256-GCM using a key derived from this master password. There's no way to recover it if you forget it.")
+            if create else tr('Enter your master password to decrypt your sites.'))
         sub.setWordWrap(True)
         sub.setObjectName("Muted")
         lay.addWidget(sub)
         lay.addSpacing(8)
 
-        self.pw = QLineEdit(echoMode=QLineEdit.Password, placeholderText="Master password")
+        self.pw = QLineEdit(echoMode=QLineEdit.Password, placeholderText=tr('Master password'))
         lay.addWidget(self.pw)
-        self.pw2 = QLineEdit(echoMode=QLineEdit.Password, placeholderText="Confirm password")
+        self.pw2 = QLineEdit(echoMode=QLineEdit.Password, placeholderText=tr('Confirm password'))
         self.pw2.setVisible(create)
         lay.addWidget(self.pw2)
-        self.remember = QCheckBox(f"Unlock automatically with {remember}") if remember else None
+        self.remember = QCheckBox(tr('Unlock automatically with {0}', remember)) if remember else None
         if self.remember:
-            self.remember.setToolTip("Stores the master password in your OS account's secure store. "
-                                     "Anyone signed in to this account can then open the vault.")
+            self.remember.setToolTip(tr("Stores the master password in your OS account's secure store. Anyone signed in to this account can then open the vault."))
             lay.addWidget(self.remember)
         self.err = QLabel()
         self.err.setStyleSheet(f"color:{C['danger']};")
@@ -69,7 +68,7 @@ class UnlockDialog(_Base):
         self.err.hide()
         lay.addWidget(self.err)
 
-        self.btn = QPushButton("Create vault" if create else "Unlock", objectName="Primary")
+        self.btn = QPushButton(tr('Create vault') if create else tr('Unlock'), objectName="Primary")
         self.btn.setDefault(True)
         self.btn.clicked.connect(self._go)
         lay.addSpacing(6)
@@ -81,15 +80,15 @@ class UnlockDialog(_Base):
         p = self.pw.text()
         if self.create:
             if len(p) < 8:
-                return self._fail("Use at least 8 characters.")
+                return self._fail(tr('Use at least 8 characters.'))
             if p != self.pw2.text():
-                return self._fail("Passwords don't match.")
+                return self._fail(tr("Passwords don't match."))
         self.btn.setEnabled(False)
-        self.btn.setText("Deriving key …")
+        self.btn.setText(tr('Deriving key …'))
         self.repaint()
         err = self._attempt(p)
         self.btn.setEnabled(True)
-        self.btn.setText("Create vault" if self.create else "Unlock")
+        self.btn.setText(tr('Create vault') if self.create else tr('Unlock'))
         if err:
             self._fail(err)
             self.pw.selectAll()
@@ -113,7 +112,7 @@ class AuthPromptDialog(_Base):
     def __init__(self, server_label: str, title: str, instructions: str,
                  prompts: list[tuple[str, bool]], parent=None):
         super().__init__(parent)
-        self.setWindowTitle(f"Sign in to {server_label}")
+        self.setWindowTitle(tr('Sign in to {0}', server_label))
         self.setMinimumWidth(420)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(26, 22, 26, 20)
@@ -122,10 +121,10 @@ class AuthPromptDialog(_Base):
         badge = QLabel()
         badge.setPixmap(icon("shield", C["accent"], 28).pixmap(28, 28))
         head.addWidget(badge)
-        h = QLabel(title.strip() or "Verification required", objectName="H2")
+        h = QLabel(title.strip() or tr('Verification required'), objectName="H2")
         head.addWidget(h, 1)
         lay.addLayout(head)
-        sub = QLabel(instructions.strip() or f"{server_label} asks for more information to sign you in.")
+        sub = QLabel(instructions.strip() or tr('{0} asks for more information to sign you in.', server_label))
         sub.setObjectName("Muted")
         sub.setWordWrap(True)
         lay.addWidget(sub)
@@ -138,15 +137,15 @@ class AuthPromptDialog(_Base):
             if any(w in low for w in ("code", "otp", "token", "verification", "passcode")):
                 ed.setPlaceholderText("123456")
                 ed.setInputMethodHints(Qt.ImhDigitsOnly)
-            form.addRow(text.strip().rstrip(":") or "Answer", ed)
+            form.addRow(text.strip().rstrip(":") or tr('Answer'), ed)
             self.fields.append(ed)
             ed.returnPressed.connect(self._next)
         lay.addLayout(form)
         row = QHBoxLayout()
         row.addStretch(1)
-        cancel = QPushButton("Cancel")
+        cancel = QPushButton(tr('Cancel'))
         cancel.clicked.connect(self.reject)
-        ok = QPushButton("Sign in", objectName="Primary")
+        ok = QPushButton(tr('Sign in'), objectName="Primary")
         ok.setDefault(True)
         ok.clicked.connect(self.accept)
         row.addWidget(cancel)
@@ -171,48 +170,40 @@ class AuthPromptDialog(_Base):
 # ======================================================================= trust questions
 def ask_host_key(parent, host_id: str, key_type: str, fp: str, changed: bool) -> bool:
     if changed:
-        box = QMessageBox(QMessageBox.Warning, "Host key CHANGED",
-                          f"<b>The host key for {host_id} has changed.</b><br><br>"
-                          "This happens after a server reinstall, but it can also mean someone is "
-                          "intercepting the connection. Only continue if you know why it changed."
-                          f"<br><br>New {key_type} key:<br><code>{fp}</code>", parent=parent)
-        box.addButton("Cancel", QMessageBox.RejectRole)
-        yes = box.addButton("Replace key and connect", QMessageBox.DestructiveRole)
+        box = QMessageBox(QMessageBox.Warning, tr('Host key CHANGED'),
+                          tr('<b>The host key for {0} has changed.</b><br><br>This happens after a server reinstall, but it can also mean someone is intercepting the connection. Only continue if you know why it changed.<br><br>New {1} key:<br><code>{2}</code>', host_id, key_type, fp), parent=parent)
+        box.addButton(tr('Cancel'), QMessageBox.RejectRole)
+        yes = box.addButton(tr('Replace key and connect'), QMessageBox.DestructiveRole)
     else:
-        box = QMessageBox(QMessageBox.Question, "New server",
-                          f"First connection to <b>{host_id}</b>.<br><br>"
-                          f"Its {key_type} key fingerprint is:<br><code>{fp}</code><br><br>"
-                          "Trust this server?", parent=parent)
-        box.addButton("Cancel", QMessageBox.RejectRole)
-        yes = box.addButton("Trust and connect", QMessageBox.AcceptRole)
+        box = QMessageBox(QMessageBox.Question, tr('New server'),
+                          tr('First connection to <b>{0}</b>.<br><br>Its {1} key fingerprint is:<br><code>{2}</code><br><br>Trust this server?', host_id, key_type, fp), parent=parent)
+        box.addButton(tr('Cancel'), QMessageBox.RejectRole)
+        yes = box.addButton(tr('Trust and connect'), QMessageBox.AcceptRole)
     box.exec()
     return box.clickedButton() is yes
 
 
 def ask_certificate(parent, host: str, fp: str, reason: str) -> bool:
-    box = QMessageBox(QMessageBox.Warning, "Untrusted certificate",
-                      f"The TLS certificate of <b>{host}</b> isn't trusted:<br><i>{reason}</i><br><br>"
-                      "Self-signed certificates are common on small servers. If you trust this one, "
-                      "BlamixFiles remembers its fingerprint and warns you if it ever changes."
-                      f"<br><br>SHA-256:<br><code>{fp}</code>", parent=parent)
-    box.addButton("Cancel", QMessageBox.RejectRole)
-    yes = box.addButton("Trust this certificate", QMessageBox.AcceptRole)
+    box = QMessageBox(QMessageBox.Warning, tr('Untrusted certificate'),
+                      tr("The TLS certificate of <b>{0}</b> isn't trusted:<br><i>{1}</i><br><br>Self-signed certificates are common on small servers. If you trust this one, BlamixFiles remembers its fingerprint and warns you if it ever changes.<br><br>SHA-256:<br><code>{2}</code>", host, reason, fp), parent=parent)
+    box.addButton(tr('Cancel'), QMessageBox.RejectRole)
+    yes = box.addButton(tr('Trust this certificate'), QMessageBox.AcceptRole)
     box.exec()
     return box.clickedButton() is yes
 
 
 def ask_password(parent, site: Site) -> str | None:
     dlg = _Base(parent)
-    dlg.setWindowTitle(f"Sign in to {site.label}")
+    dlg.setWindowTitle(tr('Sign in to {0}', site.label))
     lay = QVBoxLayout(dlg)
     lay.setContentsMargins(24, 20, 24, 18)
-    lay.addWidget(QLabel(f"Password for <b>{site.username or 'anonymous'}</b> at {site.host or site.address}"))
+    lay.addWidget(QLabel(tr('Password for <b>{0}</b> at {1}', site.username or 'anonymous', site.host or site.address)))
     ed = QLineEdit(echoMode=QLineEdit.Password)
     lay.addWidget(ed)
     row = QHBoxLayout()
     row.addStretch(1)
-    cancel = QPushButton("Cancel")
-    ok = QPushButton("Connect", objectName="Primary")
+    cancel = QPushButton(tr('Cancel'))
+    ok = QPushButton(tr('Connect'), objectName="Primary")
     ok.setDefault(True)
     cancel.clicked.connect(dlg.reject)
     ok.clicked.connect(dlg.accept)
@@ -236,27 +227,26 @@ class OverwriteDialog(_Base):
                  parent=None):
         super().__init__(parent)
         from .fmt import human_size
-        self.setWindowTitle("File exists")
+        self.setWindowTitle(tr('File exists'))
         self.result_policy = "cancel"
         lay = QVBoxLayout(self)
         lay.setContentsMargins(24, 20, 24, 18)
         lay.setSpacing(10)
-        lay.addWidget(QLabel(f"<b>{name}</b> already exists.", objectName="H2"))
-        info = QLabel(f"Source: {human_size(src_size)}, modified {_fmt_when(src_mtime)}<br>"
-                      f"Target: {human_size(dst_size)}, modified {_fmt_when(dst_mtime)}")
+        lay.addWidget(QLabel(tr('<b>{0}</b> already exists.', name), objectName="H2"))
+        info = QLabel(tr('Source: {0}, modified {1}<br>Target: {2}, modified {3}', human_size(src_size), _fmt_when(src_mtime), human_size(dst_size), _fmt_when(dst_mtime)))
         info.setObjectName("Muted")
         lay.addWidget(info)
-        self.all = QCheckBox("Do this for all remaining files")
+        self.all = QCheckBox(tr('Do this for all remaining files'))
         lay.addWidget(self.all)
         row = QHBoxLayout()
-        for label, policy in (("Overwrite", "overwrite"), ("If newer", "newer"),
-                              ("Resume", "resume"), ("Skip", "skip")):
+        for label, policy in ((tr('Overwrite'), "overwrite"), (tr('If newer'), "newer"),
+                              (tr('Resume'), "resume"), (tr('Skip'), "skip")):
             b = QPushButton(label, objectName="Primary" if policy == "overwrite" else "")
             b.clicked.connect(lambda _=False, p=policy: self._pick(p))
             row.addWidget(b)
         if not (0 < dst_size < src_size):
             row.itemAt(2).widget().setEnabled(False)
-        cancel = QPushButton("Cancel")
+        cancel = QPushButton(tr('Cancel'))
         cancel.clicked.connect(self.reject)
         row.addStretch(1)
         row.addWidget(cancel)
@@ -271,13 +261,13 @@ class OverwriteDialog(_Base):
 class ChmodDialog(_Base):
     def __init__(self, name: str, mode: int, parent=None):
         super().__init__(parent)
-        self.setWindowTitle(f"Permissions of {name}")
+        self.setWindowTitle(tr('Permissions of {0}', name))
         lay = QVBoxLayout(self)
         lay.setContentsMargins(24, 20, 24, 18)
         self.boxes: dict[int, QCheckBox] = {}
         grid = QFormLayout()
         bits = statmod.S_IMODE(mode or 0)
-        for who, shift in (("Owner", 6), ("Group", 3), ("Others", 0)):
+        for who, shift in ((tr('Owner'), 6), (tr('Group'), 3), (tr('Others'), 0)):
             w = QWidget()
             r = QHBoxLayout(w)
             r.setContentsMargins(0, 0, 0, 0)
@@ -291,15 +281,15 @@ class ChmodDialog(_Base):
         self.octal = QLineEdit(f"{bits:03o}")
         self.octal.setMaxLength(4)
         self.octal.textEdited.connect(self._sync_boxes)
-        grid.addRow("Numeric", self.octal)
-        self.recursive = QCheckBox("Apply to everything inside (folders)")
+        grid.addRow(tr('Numeric'), self.octal)
+        self.recursive = QCheckBox(tr('Apply to everything inside (folders)'))
         lay.addLayout(grid)
         lay.addWidget(self.recursive)
         self._special = bits & 0o7000
         row = QHBoxLayout()
         row.addStretch(1)
-        cancel = QPushButton("Cancel")
-        ok = QPushButton("Apply", objectName="Primary")
+        cancel = QPushButton(tr('Cancel'))
+        ok = QPushButton(tr('Apply'), objectName="Primary")
         cancel.clicked.connect(self.reject)
         ok.clicked.connect(self.accept)
         row.addWidget(cancel)
@@ -349,35 +339,35 @@ class SiteDialog(_Base):
         super().__init__(parent)
         self.site = site.copy() if site else Site()
         self.all_sites = sites or []
-        self.setWindowTitle("Edit site" if site else "New site")
+        self.setWindowTitle(tr('Edit site') if site else tr('New site'))
         self.setMinimumWidth(600)
         s = self.site
         lay = QVBoxLayout(self)
         lay.setContentsMargins(24, 20, 24, 18)
         form = QFormLayout()
         form.setVerticalSpacing(9)
-        self.name = QLineEdit(s.name, placeholderText="My web server")
+        self.name = QLineEdit(s.name, placeholderText=tr('My web server'))
         self.proto = QComboBox()
         for k, v in PROTOCOLS.items():
             self.proto.addItem(v, k)
         self.proto.setCurrentIndex(max(0, self.proto.findData(s.protocol)))
-        self.host = QLineEdit(s.host, placeholderText="example.com or 10.0.0.5")
+        self.host = QLineEdit(s.host, placeholderText=tr('example.com or 10.0.0.5'))
         self.port = QSpinBox()
         self.port.setRange(0, 65535)
-        self.port.setSpecialValueText("default")
+        self.port.setSpecialValueText(tr('default'))
         self.port.setValue(s.port)
         self.port.setFixedWidth(120)
         self.hp_widget = QWidget()
         hp = QHBoxLayout(self.hp_widget)
         hp.setContentsMargins(0, 0, 0, 0)
         hp.addWidget(self.host, 1)
-        hp.addWidget(QLabel("Port"))
+        hp.addWidget(QLabel(tr('Port')))
         hp.addWidget(self.port)
         self.user = QLineEdit(s.username)
         self.auth = QComboBox()
         self.password = QLineEdit(s.password, echoMode=QLineEdit.Password)
         self.key_path = QLineEdit(s.key_path, placeholderText="~/.ssh/id_ed25519")
-        browse = QPushButton("Browse…")
+        browse = QPushButton(tr('Browse…'))
         browse.clicked.connect(self._browse_key)
         kp = QHBoxLayout()
         kp.addWidget(self.key_path, 1)
@@ -386,23 +376,22 @@ class SiteDialog(_Base):
         self.key_row.setLayout(kp)
         kp.setContentsMargins(0, 0, 0, 0)
         self.passphrase = QLineEdit(s.passphrase, echoMode=QLineEdit.Password,
-                                    placeholderText="only if the key is encrypted")
-        self.remote_dir = QLineEdit(s.remote_dir, placeholderText="login folder")
-        self.local_dir = QLineEdit(s.local_dir, placeholderText="home folder")
+                                    placeholderText=tr('only if the key is encrypted'))
+        self.remote_dir = QLineEdit(s.remote_dir, placeholderText=tr('login folder'))
+        self.local_dir = QLineEdit(s.local_dir, placeholderText=tr('home folder'))
         self.group = QComboBox(editable=True)
         self.group.addItems([""] + groups)
         self.group.setCurrentText(s.group)
         self.color = QComboBox()
         for col in COLORS:
-            self.color.addItem("none" if not col else col, col)
+            self.color.addItem(tr('none') if not col else col, col)
         self.color.setCurrentIndex(max(0, self.color.findData(s.color)))
-        self.production = QCheckBox("Production: red tab, extra confirmation before deleting")
+        self.production = QCheckBox(tr('Production: red tab, extra confirmation before deleting'))
         self.production.setChecked(s.production)
-        self.passive = QCheckBox("Passive mode (recommended)")
+        self.passive = QCheckBox(tr('Passive mode (recommended)'))
         self.passive.setChecked(s.ftp_passive)
         self.tz = QComboBox(editable=True)
-        self.tz.setToolTip("Only for servers that list files with LIST (old servers): their times are in "
-                           "the server's own time zone. Auto-detect compares with MDTM.")
+        self.tz.setToolTip(tr("Only for servers that list files with LIST (old servers): their times are in the server's own time zone. Auto-detect compares with MDTM."))
         self.tz.addItem("Auto-detect", "auto")
         for h in range(-12, 15):
             self.tz.addItem(f"UTC{'+' if h >= 0 else '-'}{abs(h)}", str(h * 60))
@@ -412,30 +401,29 @@ class SiteDialog(_Base):
             self.tz.setCurrentIndex(i)
         else:
             self.tz.setEditText(cur)
-        self.region = QLineEdit(s.s3_region, placeholderText="e.g. eu-central-1 (empty = provider default)")
+        self.region = QLineEdit(s.s3_region, placeholderText=tr('e.g. eu-central-1 (empty = provider default)'))
         self.storage = QComboBox()
         self.storage.setEditable(True)
-        self.storage.lineEdit().setPlaceholderText("provider default")
-        self.storage.setToolTip("What files you upload are stored as. Files in an archive class (GLACIER, DEEP_ARCHIVE,\n"
-                                "Azure's Archive) can't be downloaded again without restoring them first.")
+        self.storage.lineEdit().setPlaceholderText(tr('provider default'))
+        self.storage.setToolTip(tr("What files you upload are stored as. Files in an archive class (GLACIER, DEEP_ARCHIVE,\nAzure's Archive) can't be downloaded again without restoring them first."))
         self.jump = QComboBox()
-        self.jump.addItem("none (connect directly)", "")
+        self.jump.addItem(tr('none (connect directly)'), "")
         for other in sorted(self.all_sites, key=lambda x: x.label.lower()):
             if other.id != s.id and other.is_ssh:
                 self.jump.addItem(f"{other.label}  ({other.username + '@' if other.username else ''}{other.host})",
                                   other.id)
         self.jump.setCurrentIndex(max(0, self.jump.findData(s.jump_id)))
-        self.jump.setToolTip("Reach this server through another SSH site (a bastion / ProxyJump).")
+        self.jump.setToolTip(tr('Reach this server through another SSH site (a bastion / ProxyJump).'))
         kind = s.proxy if s.proxy in ("", "system") else ("socks5" if s.proxy.startswith("socks") else "http")
         self.proxy_kind = QComboBox()
-        for label, val in (("none", ""), ("this computer's setting", "system"), ("SOCKS5", "socks5"),
-                           ("HTTP (CONNECT)", "http")):
+        for label, val in ((tr('none'), ""), (tr("this computer's setting"), "system"), ("SOCKS5", "socks5"),
+                           (tr('HTTP (CONNECT)'), "http")):
             self.proxy_kind.addItem(label, val)
         self.proxy_kind.setCurrentIndex(max(0, self.proxy_kind.findData(kind)))
-        self.proxy_kind.setAccessibleName("Proxy type")
+        self.proxy_kind.setAccessibleName(tr('Proxy type'))
         self.proxy_address = QLineEdit("" if kind in ("", "system") else s.proxy.split("://", 1)[-1],
                                        placeholderText="proxy.example.com:1080")
-        self.proxy_address.setAccessibleName("Proxy address")
+        self.proxy_address.setAccessibleName(tr('Proxy address'))
         self.proxy_row = QWidget()
         row = QHBoxLayout(self.proxy_row)
         row.setContentsMargins(0, 0, 0, 0)
@@ -444,10 +432,10 @@ class SiteDialog(_Base):
         self.proxy_login = QWidget()
         row = QHBoxLayout(self.proxy_login)
         row.setContentsMargins(0, 0, 0, 0)
-        self.proxy_user = QLineEdit(s.proxy_user, placeholderText="user (if the proxy asks)")
-        self.proxy_user.setAccessibleName("Proxy user name")
+        self.proxy_user = QLineEdit(s.proxy_user, placeholderText=tr('user (if the proxy asks)'))
+        self.proxy_user.setAccessibleName(tr('Proxy user name'))
         self.proxy_password = QLineEdit(s.proxy_password, echoMode=QLineEdit.Password, placeholderText="password")
-        self.proxy_password.setAccessibleName("Proxy password")
+        self.proxy_password.setAccessibleName(tr('Proxy password'))
         row.addWidget(self.proxy_user)
         row.addWidget(self.proxy_password)
         self.proxy_kind.currentIndexChanged.connect(lambda *_: self._proxy_changed())
@@ -457,65 +445,64 @@ class SiteDialog(_Base):
         self.limit_up = QSpinBox()
         self.limit_up.setRange(0, 10_000_000)
         self.limit_up.setSuffix(" KB/s")
-        self.limit_up.setSpecialValueText("no limit")
+        self.limit_up.setSpecialValueText(tr('no limit'))
         self.limit_up.setValue(s.limit_up_kb)
         self.limit_down = QSpinBox()
         self.limit_down.setRange(0, 10_000_000)
         self.limit_down.setSuffix(" KB/s")
-        self.limit_down.setSpecialValueText("no limit")
+        self.limit_down.setSpecialValueText(tr('no limit'))
         self.limit_down.setValue(s.limit_down_kb)
         for w in (self.limit_up, self.limit_down):
-            w.setToolTip("Applies to this server only, on top of the limit in the transfer queue.")
-        self.tar = QCheckBox("Send new folders with many small files as one stream")
+            w.setToolTip(tr('Applies to this server only, on top of the limit in the transfer queue.'))
+        self.tar = QCheckBox(tr('Send new folders with many small files as one stream'))
         self.tar.setChecked(s.tar_small_files)
-        self.tar.setToolTip("Much faster for thousands of small files. Needs a shell and tar on the server.\n"
-                            "Used only when the folder doesn't exist yet and checksums are off.")
+        self.tar.setToolTip(tr("Much faster for thousands of small files. Needs a shell and tar on the server.\nUsed only when the folder doesn't exist yet and checksums are off."))
         self.notes = QPlainTextEdit(s.notes)
         self.notes.setFixedHeight(60)
         # cloud drives: the app registration + the browser sign-in
-        self.client_id = QLineEdit(s.oauth_client_id, placeholderText="empty = the app id built into this release")
-        self.client_id.setToolTip("Only if you registered your own app with the provider (or this copy has none built in)")
+        self.client_id = QLineEdit(s.oauth_client_id, placeholderText=tr('empty = the app id built into this release'))
+        self.client_id.setToolTip(tr('Only if you registered your own app with the provider (or this copy has none built in)'))
         self.client_secret = QLineEdit(s.oauth_client_secret, echoMode=QLineEdit.Password,
-                                       placeholderText="Google only")
+                                       placeholderText=tr('Google only'))
         self.oauth_token = s.oauth_token
         self.signin_widget = QWidget()
         si = QHBoxLayout(self.signin_widget)
         si.setContentsMargins(0, 0, 0, 0)
-        self.signin_btn = QPushButton(icon("globe"), " Sign in…")
-        self.signin_btn.setToolTip("Opens the provider's sign-in page in your browser")
+        self.signin_btn = QPushButton(icon("globe"), tr(' Sign in…'))
+        self.signin_btn.setToolTip(tr("Opens the provider's sign-in page in your browser"))
         self.signin_btn.clicked.connect(self._sign_in)
         self.signin_state = QLabel("")
         si.addWidget(self.signin_btn)
         si.addWidget(self.signin_state, 1)
 
-        form.addRow("Name", self.name)
-        form.addRow("Protocol", self.proto)
-        form.addRow("Host", self.hp_widget)
-        form.addRow("Region", self.region)
-        form.addRow("Storage class", self.storage)
-        form.addRow("Jump host", self.jump)
-        form.addRow("Proxy", self.proxy_row)
-        form.addRow("Proxy login", self.proxy_login)
-        form.addRow("Username", self.user)
-        form.addRow("App / client id", self.client_id)
-        form.addRow("Client secret", self.client_secret)
-        form.addRow("Account", self.signin_widget)
-        form.addRow("Login", self.auth)
-        form.addRow("Password", self.password)
-        form.addRow("Private key", self.key_row)
-        form.addRow("Key passphrase", self.passphrase)
-        form.addRow("Remote folder", self.remote_dir)
-        form.addRow("Local folder", self.local_dir)
-        form.addRow("Group", self.group)
-        form.addRow("Color", self.color)
+        form.addRow(tr('Name'), self.name)
+        form.addRow(tr('Protocol'), self.proto)
+        form.addRow(tr('Host'), self.hp_widget)
+        form.addRow(tr('Region'), self.region)
+        form.addRow(tr('Storage class'), self.storage)
+        form.addRow(tr('Jump host'), self.jump)
+        form.addRow(tr('Proxy'), self.proxy_row)
+        form.addRow(tr('Proxy login'), self.proxy_login)
+        form.addRow(tr('Username'), self.user)
+        form.addRow(tr('App / client id'), self.client_id)
+        form.addRow(tr('Client secret'), self.client_secret)
+        form.addRow(tr('Account'), self.signin_widget)
+        form.addRow(tr('Login'), self.auth)
+        form.addRow(tr('Password'), self.password)
+        form.addRow(tr('Private key'), self.key_row)
+        form.addRow(tr('Key passphrase'), self.passphrase)
+        form.addRow(tr('Remote folder'), self.remote_dir)
+        form.addRow(tr('Local folder'), self.local_dir)
+        form.addRow(tr('Group'), self.group)
+        form.addRow(tr('Color'), self.color)
         form.addRow("", self.production)
         form.addRow("FTP", self.passive)
-        form.addRow("Server time zone", self.tz)
-        form.addRow("Parallel transfers", self.parallel)
-        form.addRow("Upload limit", self.limit_up)
-        form.addRow("Download limit", self.limit_down)
-        form.addRow("Small files", self.tar)
-        form.addRow("Notes", self.notes)
+        form.addRow(tr('Server time zone'), self.tz)
+        form.addRow(tr('Parallel transfers'), self.parallel)
+        form.addRow(tr('Upload limit'), self.limit_up)
+        form.addRow(tr('Download limit'), self.limit_down)
+        form.addRow(tr('Small files'), self.tar)
+        form.addRow(tr('Notes'), self.notes)
         self.form = form
         lay.addLayout(form)
 
@@ -524,12 +511,12 @@ class SiteDialog(_Base):
         self.test_msg.setObjectName("Muted")
         lay.addWidget(self.test_msg)
         row = QHBoxLayout()
-        self.test_btn = QPushButton("Test connection")
+        self.test_btn = QPushButton(tr('Test connection'))
         self.test_btn.clicked.connect(self._test)
         row.addWidget(self.test_btn)
         row.addStretch(1)
-        cancel = QPushButton("Cancel")
-        save = QPushButton("Save", objectName="Primary")
+        cancel = QPushButton(tr('Cancel'))
+        save = QPushButton(tr('Save'), objectName="Primary")
         save.setDefault(True)
         cancel.clicked.connect(self.reject)
         save.clicked.connect(self._save)
@@ -564,19 +551,19 @@ class SiteDialog(_Base):
         self.auth.blockSignals(True)
         self.auth.clear()
         if ssh_:
-            opts = [("Password", "password"), ("Private key", "key"), ("SSH agent / default keys", "agent"),
-                    ("Ask for the password each time", "ask")]
+            opts = [(tr('Password'), "password"), (tr('Private key'), "key"), (tr('SSH agent / default keys'), "agent"),
+                    (tr('Ask for the password each time'), "ask")]
         elif s3 or azure or dav or smb:
-            opts = [("Keys / password" if s3 or azure else "Password", "password"), ("Ask each time", "ask")]
+            opts = [(tr('Keys / password') if s3 or azure else tr('Password'), "password"), (tr('Ask each time'), "ask")]
         elif cloud:
-            opts = [("Sign in with the browser", "oauth")]
+            opts = [(tr('Sign in with the browser'), "oauth")]
         else:
-            opts = [("Password", "password"), ("Anonymous", "anonymous"), ("Ask for the password each time", "ask")]
+            opts = [(tr('Password'), "password"), (tr('Anonymous'), "anonymous"), (tr('Ask for the password each time'), "ask")]
         for label, val in opts:
             self.auth.addItem(label, val)
         self.auth.setCurrentIndex(max(0, self.auth.findData(cur)))
         self.auth.blockSignals(False)
-        self.port.setSpecialValueText(f"default ({DEFAULT_PORTS.get(proto, 22)})")
+        self.port.setSpecialValueText(tr('default ({0})', DEFAULT_PORTS.get(proto, 22)))
         self.form.setRowVisible(self.passive, proto.startswith("ftp"))
         self.form.setRowVisible(self.tz, proto.startswith("ftp"))
         self.form.setRowVisible(self.region, s3)
@@ -591,27 +578,27 @@ class SiteDialog(_Base):
         self.form.setRowVisible(self.hp_widget, not cloud)
         self.form.setRowVisible(self.auth, not cloud)
         self._signin_label()
-        self._label(self.hp_widget, "Endpoint" if s3 or azure else "Host")
-        self._label(self.user, "Account name" if azure else "Access key" if s3 else "Username")
-        self._label(self.password, "Key or SAS token" if azure else "Secret key" if s3 else
-                    ("App password" if dav else "Password"))
-        self._label(self.remote_dir, "Container / folder" if azure else "Bucket / folder" if s3 else
-                    ("WebDAV path" if dav else ("Share / folder" if smb else "Remote folder")))
+        self._label(self.hp_widget, tr('Endpoint') if s3 or azure else tr('Host'))
+        self._label(self.user, tr('Account name') if azure else tr('Access key') if s3 else tr('Username'))
+        self._label(self.password, tr('Key or SAS token') if azure else tr('Secret key') if s3 else
+                    (tr('App password') if dav else tr('Password')))
+        self._label(self.remote_dir, tr('Container / folder') if azure else tr('Bucket / folder') if s3 else
+                    (tr('WebDAV path') if dav else (tr('Share / folder') if smb else tr('Remote folder'))))
         if cloud:
-            self._label(self.user, "Label (optional)")
+            self._label(self.user, tr('Label (optional)'))
         self.host.setPlaceholderText(
-            "empty = ACCOUNT.blob.core.windows.net" if azure else
-            "empty = storage.googleapis.com" if proto == "gcs" else
-            "s3.amazonaws.com, s3.eu-central-003.backblazeb2.com, http://minio.lan:9000 …" if s3 else
-            "cloud.example.com" if dav else "nas.local, fileserver or 10.0.0.5" if smb else "example.com or 10.0.0.5")
+            tr('empty = ACCOUNT.blob.core.windows.net') if azure else
+            tr('empty = storage.googleapis.com') if proto == "gcs" else
+            tr('s3.amazonaws.com, s3.eu-central-003.backblazeb2.com, http://minio.lan:9000 …') if s3 else
+            "cloud.example.com" if dav else tr('nas.local, fileserver or 10.0.0.5') if smb else tr('example.com or 10.0.0.5'))
         self.remote_dir.setPlaceholderText(
-            "my-container/backups (empty = list all containers)" if azure else
-            "my-bucket/backups (empty = list all buckets)" if s3 else
-            "Nextcloud: /remote.php/dav/files/USERNAME" if dav else
-            "/Public or /Share/folder (the share is required)" if smb else
-            "/ (the whole drive) or /Folder" if cloud else "login folder")
+            tr('my-container/backups (empty = list all containers)') if azure else
+            tr('my-bucket/backups (empty = list all buckets)') if s3 else
+            tr('Nextcloud: /remote.php/dav/files/USERNAME') if dav else
+            tr('/Public or /Share/folder (the share is required)') if smb else
+            tr('/ (the whole drive) or /Folder') if cloud else tr('login folder'))
         if smb:
-            self.user.setPlaceholderText("user, DOMAIN\\user or user@domain")
+            self.user.setPlaceholderText(tr('user, DOMAIN\\user or user@domain'))
         self._auth_changed()
 
     def _proxy_changed(self) -> None:
@@ -629,9 +616,9 @@ class SiteDialog(_Base):
     # ---- cloud sign-in
     def _signin_label(self) -> None:
         if self.oauth_token:
-            self.signin_state.setText(f"<span style='color:{C['ok']}'>Signed in</span>")
+            self.signin_state.setText(tr("<span style='color:{0}'>Signed in</span>", C['ok']))
         else:
-            self.signin_state.setText(f"<span style='color:{C['muted']}'>Not signed in yet</span>")
+            self.signin_state.setText(tr("<span style='color:{0}'>Not signed in yet</span>", C['muted']))
 
     def _sign_in(self) -> None:
         import json
@@ -644,10 +631,10 @@ class SiteDialog(_Base):
         try:
             cid, secret = oauth.client_for(probe)
         except oauth.OAuthError as e:
-            QMessageBox.warning(self, "Sign in", str(e))
+            QMessageBox.warning(self, tr('Sign in'), str(e))
             return
         self.signin_btn.setEnabled(False)
-        self.signin_state.setText("Waiting for the browser … (finish signing in there)")
+        self.signin_state.setText(tr('Waiting for the browser … (finish signing in there)'))
 
         def work() -> None:
             try:
@@ -667,7 +654,7 @@ class SiteDialog(_Base):
 
     def _browse_key(self) -> None:
         import os
-        path, _ = QFileDialog.getOpenFileName(self, "Private key", os.path.expanduser("~/.ssh"))
+        path, _ = QFileDialog.getOpenFileName(self, tr('Private key'), os.path.expanduser("~/.ssh"))
         if path:
             self.key_path.setText(path)
 
@@ -719,14 +706,14 @@ class SiteDialog(_Base):
     def _save(self) -> None:
         s = self._collect()
         if not s.host and not s.is_cloud and s.protocol not in OPTIONAL_HOST:
-            self.test_msg.setText("Enter a host name.")
+            self.test_msg.setText(tr('Enter a host name.'))
             return
         kind = self.proxy_kind.currentData()
         if kind in ("socks5", "http") and s.protocol != "smb":
             try:                      # never save "a proxy" that would quietly connect directly
                 proxy.parse(s.proxy or "?")
             except BackendError as e:
-                self.test_msg.setText(str(e) if s.proxy else "Enter the proxy's address, as host:port.")
+                self.test_msg.setText(str(e) if s.proxy else tr("Enter the proxy's address, as host:port."))
                 return
         if s.is_cloud and not s.name:
             s.name = PROTOCOLS[s.protocol]
@@ -736,10 +723,10 @@ class SiteDialog(_Base):
     def _test(self) -> None:
         s = self._collect()
         if not s.host and s.protocol not in OPTIONAL_HOST:
-            self.test_msg.setText("Enter a host name.")
+            self.test_msg.setText(tr('Enter a host name.'))
             return
         self.test_btn.setEnabled(False)
-        self.test_msg.setText("Connecting …")
+        self.test_msg.setText(tr('Connecting …'))
 
         def run():
             from ..core import ssh
@@ -756,10 +743,9 @@ class SiteDialog(_Base):
                         b.close()
                         msg = ""
                     except UntrustedCertificate as e:
-                        msg = f"OK. Self-signed certificate ({e.reason}); you'll be asked to trust it."
+                        msg = tr("OK. Self-signed certificate ({0}); you'll be asked to trust it.", e.reason)
                     except ssh.UnknownHostKey as e:
-                        msg = (f"OK. Host key not yet trusted ({e.key.get_name()} {ssh.fingerprint(e.key)}); "
-                               "you'll be asked on first connect.")
+                        msg = (tr("OK. Host key not yet trusted ({0} {1}); you'll be asked on first connect.", e.key.get_name(), ssh.fingerprint(e.key)))
             except Exception as e:  # noqa: BLE001
                 msg = friendly(e)
             self._tester.done.emit(msg)
@@ -768,7 +754,7 @@ class SiteDialog(_Base):
     def _tested(self, msg: str) -> None:
         self.test_btn.setEnabled(True)
         ok = not msg or msg.startswith("OK")
-        self.test_msg.setText(("✔ " + (msg or "Connected successfully.")) if ok else "✖ " + msg)
+        self.test_msg.setText(("✔ " + (msg or tr('Connected successfully.'))) if ok else "✖ " + msg)
         self.test_msg.setStyleSheet(f"color:{C['ok'] if ok else C['danger']};")
 
 
@@ -798,7 +784,7 @@ class AboutDialog(_Base):
     def __init__(self, parent=None):
         super().__init__(parent)
         from .. import __version__, links
-        self.setWindowTitle("About BlamixFiles")
+        self.setWindowTitle(tr('About BlamixFiles'))
         self.setFixedWidth(480)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(28, 24, 28, 20)
@@ -811,18 +797,14 @@ class AboutDialog(_Base):
         name = QVBoxLayout()
         name.setSpacing(0)
         name.addWidget(QLabel("BlamixFiles", objectName="H1"))
-        name.addWidget(QLabel(f"Version {__version__}", objectName="Muted"))
+        name.addWidget(QLabel(tr('Version {0}', __version__), objectName="Muted"))
         head.addLayout(name, 1)
         lay.addLayout(head)
-        lay.addWidget(QLabel("File transfer client for SFTP, SCP, FTP/FTPS, WebDAV and S3, with a "
-                             "built-in editor, compare & sync and an encrypted vault.", wordWrap=True))
-        lay.addWidget(QLabel("Free and open source (MIT). No ads, no bundled installers, no tracking, "
-                             "no paid tier.", objectName="Muted", wordWrap=True))
+        lay.addWidget(QLabel(tr('File transfer client for SFTP, SCP, FTP/FTPS, WebDAV and S3, with a built-in editor, compare & sync and an encrypted vault.'), wordWrap=True))
+        lay.addWidget(QLabel(tr('Free and open source (MIT). No ads, no bundled installers, no tracking, no paid tier.'), objectName="Muted", wordWrap=True))
 
         a = C["accent"]
-        lk = QLabel(f"<a style='color:{a}' href='{links.REPO_URL}'>GitHub</a> &nbsp;·&nbsp; "
-                    f"<a style='color:{a}' href='{links.RELEASES_URL}'>Release notes</a> &nbsp;·&nbsp; "
-                    f"<a style='color:{a}' href='{links.ISSUES_URL}'>Report a problem</a>")
+        lk = QLabel(tr("<a style='color:{0}' href='{1}'>GitHub</a> &nbsp;·&nbsp; <a style='color:{2}' href='{3}'>Release notes</a> &nbsp;·&nbsp; <a style='color:{4}' href='{5}'>Report a problem</a>", a, links.REPO_URL, a, links.RELEASES_URL, a, links.ISSUES_URL))
         lk.setOpenExternalLinks(True)
         lk.setWordWrap(True)
         lay.addWidget(lk)
@@ -834,11 +816,11 @@ class AboutDialog(_Base):
         bl = QVBoxLayout(box)
         bl.setContentsMargins(16, 12, 16, 14)
         bl.setSpacing(10)
-        bl.addWidget(QLabel("If BlamixFiles saves you time, you can buy me a coffee. Thanks!", wordWrap=True))
+        bl.addWidget(QLabel(tr('If BlamixFiles saves you time, you can buy me a coffee. Thanks!'), wordWrap=True))
         row = QHBoxLayout()
-        coffee = QPushButton(icon("coffee", C["on_accent"]), " Buy me a coffee", objectName="Primary")
+        coffee = QPushButton(icon("coffee", C["on_accent"]), tr(' Buy me a coffee'), objectName="Primary")
         coffee.clicked.connect(lambda: open_url(links.KOFI_URL))
-        sponsor = QPushButton(icon("heart", C["muted"]), " Sponsor on GitHub")
+        sponsor = QPushButton(icon("heart", C["muted"]), tr(' Sponsor on GitHub'))
         sponsor.clicked.connect(lambda: open_url(links.SPONSOR_URL))
         row.addWidget(coffee)
         row.addWidget(sponsor)
@@ -854,14 +836,13 @@ class AboutDialog(_Base):
             brand.setToolTip(links.COMPANY_URL)
             brand.mousePressEvent = lambda _e: open_url(links.COMPANY_URL)
             lay.addWidget(brand)
-        made = QLabel(f"<span style='color:{C['muted']}'>Made by:</span> "
-                      f"<a style='color:{a}' href='{links.COMPANY_URL}'>blamixology.ro</a>")
+        made = QLabel(tr("<span style='color:{0}'>Made by:</span> <a style='color:{1}' href='{2}'>blamixology.ro</a>", C['muted'], a, links.COMPANY_URL))
         made.setOpenExternalLinks(True)
         lay.addWidget(made)
 
         row = QHBoxLayout()
         row.addStretch(1)
-        close = QPushButton("Close")
+        close = QPushButton(tr('Close'))
         close.setDefault(True)
         close.clicked.connect(self.accept)
         row.addWidget(close)
@@ -878,22 +859,22 @@ class TransferLogDialog(_Base):
         from ..core.engine import read_log
         self._path = path
         self._read = read_log
-        self.setWindowTitle("Transfer log")
+        self.setWindowTitle(tr('Transfer log'))
         self.resize(900, 460)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(18, 16, 18, 14)
-        lay.addWidget(QLabel("Finished transfers", objectName="H2"))
+        lay.addWidget(QLabel(tr('Finished transfers'), objectName="H2"))
         lay.addWidget(QLabel(f"{path}", objectName="Hint"))
         self.view = QPlainTextEdit()
         self.view.setReadOnly(True)
         self.view.setLineWrapMode(QPlainTextEdit.NoWrap)
         lay.addWidget(self.view, 1)
         row = QHBoxLayout()
-        refresh = QPushButton(icon("refresh"), " Refresh")
+        refresh = QPushButton(icon("refresh"), tr(' Refresh'))
         refresh.clicked.connect(self.reload)
-        open_btn = QPushButton(icon("file"), " Open the file")
+        open_btn = QPushButton(icon("file"), tr(' Open the file'))
         open_btn.clicked.connect(self._open)
-        close = QPushButton("Close", objectName="Primary")
+        close = QPushButton(tr('Close'), objectName="Primary")
         close.clicked.connect(self.accept)
         row.addWidget(refresh)
         row.addWidget(open_btn)
@@ -911,7 +892,7 @@ class TransferLogDialog(_Base):
             arrow = "→" if c[2] == "upload" else "←"
             what = c[4] if c[2] == "upload" else c[5]
             out.append(f"{c[0]}  {mark} {c[3]} {arrow} {what}  {c[6]} B" + (f"   {c[8]}" if c[8] else ""))
-        self.view.setPlainText("\n".join(out) if out else "Nothing transferred yet.")
+        self.view.setPlainText("\n".join(out) if out else tr('Nothing transferred yet.'))
 
     def _open(self) -> None:
         from PySide6.QtCore import QUrl

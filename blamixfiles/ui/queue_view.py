@@ -11,9 +11,14 @@ from ..core import engine as E
 from ..core.links import MODES
 from .fmt import human_size, human_speed
 from .theme import C, icon
+from .i18n import N_, tr
 
-STATUS_TEXT = {E.QUEUED: "Queued", E.RUNNING: "Transferring", E.DONE: "Done", E.FAILED: "Failed",
-               E.SKIPPED: "Skipped (exists)", E.CANCELLED: "Cancelled"}
+STATUS_TEXT = {E.QUEUED: N_('Queued'), E.RUNNING: N_('Transferring'), E.DONE: N_('Done'), E.FAILED: N_('Failed'),
+               E.SKIPPED: N_('Skipped (exists)'), E.CANCELLED: N_('Cancelled')}
+POLICY_TEXT = {"ask": N_('Ask'), "overwrite": N_('Overwrite'), "newer": N_('Overwrite if source is newer'),
+               "resume": N_('Resume / overwrite if different size'), "skip": N_('Skip existing')}
+
+
 def status_color(status: str, default: str) -> str:
     """Looked up on use, so a theme change shows up in the next update."""
     return {E.DONE: C["ok"], E.FAILED: C["danger"], E.CANCELLED: C["faint"], E.SKIPPED: C["muted"]}.get(status, default)
@@ -50,13 +55,13 @@ class QueueView(QWidget):
         bar = QWidget(objectName="Toolbar")
         bl = QHBoxLayout(bar)
         bl.setContentsMargins(10, 4, 10, 4)
-        self.title = QLabel("Transfers", objectName="SectionLabel")
+        self.title = QLabel(tr('Transfers'), objectName="SectionLabel")
         bl.addWidget(self.title)
         bl.addStretch(1)
-        bl.addWidget(QLabel("If the file exists:", objectName="Hint"))
+        bl.addWidget(QLabel(tr('If the file exists:'), objectName="Hint"))
         self.policy = QComboBox()
         for k, v in E.POLICIES.items():
-            self.policy.addItem(v, k)
+            self.policy.addItem(tr(POLICY_TEXT.get(k, v)), k)
         self.policy.setCurrentIndex(self.policy.findData(engine.policy))
         self.policy.currentIndexChanged.connect(lambda: setattr(engine, "policy", self.policy.currentData()))
         bl.addWidget(self.policy)
@@ -74,10 +79,10 @@ class QueueView(QWidget):
         self.speed_btn.setMenu(self._speed_menu())
         bl.addWidget(self.speed_btn)
         self._update_speed_tip()
-        self.pause_btn = tb("pause", "Pause the queue", self._toggle_pause)
-        tb("retry", "Retry failed", lambda: engine.retry())
-        tb("x", "Cancel all", lambda: engine.cancel())
-        tb("clear", "Clear finished", self.clear_finished)
+        self.pause_btn = tb("pause", tr('Pause the queue'), self._toggle_pause)
+        tb("retry", tr('Retry failed'), lambda: engine.retry())
+        tb("x", tr('Cancel all'), lambda: engine.cancel())
+        tb("clear", tr('Clear finished'), self.clear_finished)
         lay.addWidget(bar)
 
         # "you have unfinished transfers from last time" banner
@@ -86,9 +91,9 @@ class QueueView(QWidget):
         bn.setContentsMargins(12, 6, 12, 6)
         self.banner_text = QLabel("")
         bn.addWidget(self.banner_text, 1)
-        resume = QPushButton(icon("play", C["on_accent"]), " Resume", objectName="Primary")
+        resume = QPushButton(icon("play", C["on_accent"]), tr(' Resume'), objectName="Primary")
         resume.clicked.connect(self._resume_restored)
-        discard = QPushButton("Discard")
+        discard = QPushButton(tr('Discard'))
         discard.clicked.connect(self._discard_restored)
         bn.addWidget(resume)
         bn.addWidget(discard)
@@ -96,13 +101,13 @@ class QueueView(QWidget):
         lay.addWidget(self.banner)
 
         self.tree = QTreeWidget()
-        self.tree.setAccessibleName("Transfer queue")
+        self.tree.setAccessibleName(tr('Transfer queue'))
         self.tree.setObjectName("Files")
         self._summary_timer = QTimer(self, singleShot=True, interval=200)
         self._summary_timer.timeout.connect(self._update_summary)
         self.tree.setRootIsDecorated(False)
         self.tree.setUniformRowHeights(True)
-        self.tree.setHeaderLabels(["File", "Direction", "Size", "Progress", "Speed", "Status"])
+        self.tree.setHeaderLabels([tr('File'), tr('Direction'), tr('Size'), tr('Progress'), tr('Speed'), tr('Status')])
         h = self.tree.header()
         h.setSectionResizeMode(0, QHeaderView.Stretch)
         for i, w in ((1, 260), (2, 80), (3, 140), (4, 90), (5, 220)):
@@ -115,7 +120,7 @@ class QueueView(QWidget):
 
     # ------------------------------------------------------------ saved queue
     def offer_resume(self, n: int) -> None:
-        self.banner_text.setText(f"{n} transfer(s) didn't finish last time. Resume them?")
+        self.banner_text.setText(tr("{0} transfer(s) didn't finish last time. Resume them?", n))
         self.banner.show()
         self._sync_pause_button()
 
@@ -137,12 +142,12 @@ class QueueView(QWidget):
     @staticmethod
     def _fmt_limit(kb: int) -> str:
         if not kb:
-            return "Unlimited"
+            return tr('Unlimited')
         return f"{kb // 1024} MB/s" if kb >= 1024 and kb % 1024 == 0 else f"{kb} KB/s"
 
     def _speed_menu(self) -> QMenu:
         m = QMenu(self)
-        for direction, title in (("upload", "Upload limit"), ("download", "Download limit")):
+        for direction, title in (("upload", tr('Upload limit')), ("download", tr('Download limit'))):
             sub = m.addMenu(icon("upload" if direction == "upload" else "download"), title)
             group = QActionGroup(sub)
             current = self.engine.limits[direction].rate // 1024
@@ -153,16 +158,16 @@ class QueueView(QWidget):
                 group.addAction(a)
                 a.triggered.connect(lambda _=False, d=direction, v=kb: self.set_limit(d, v))
             sub.addSeparator()
-            custom = sub.addAction("Custom…")
+            custom = sub.addAction(tr('Custom…'))
             custom.triggered.connect(lambda _=False, d=direction: self._custom_limit(d))
             sub.aboutToShow.connect(lambda sub=sub, d=direction: self._check_current(sub, d))
         m.addSeparator()
-        self.verify_action = m.addAction(icon("shield"), "Verify checksums after each transfer")
+        self.verify_action = m.addAction(icon("shield"), tr('Verify checksums after each transfer'))
         self.verify_action.setCheckable(True)
         self.verify_action.setChecked(self.engine.verify)
-        self.verify_action.setToolTip("Compare SHA-256/MD5 on both sides (needs a shell, HASH command or S3 ETag)")
+        self.verify_action.setToolTip(tr('Compare SHA-256/MD5 on both sides (needs a shell, HASH command or S3 ETag)'))
         self.verify_action.toggled.connect(self.set_verify)
-        links = m.addMenu("Symbolic links")
+        links = m.addMenu(tr('Symbolic links'))
         kinds = QActionGroup(links)
         for mode, label in MODES.items():
             a = links.addAction(label)
@@ -170,10 +175,10 @@ class QueueView(QWidget):
             a.setChecked(self.engine.links == mode)
             kinds.addAction(a)
             a.triggered.connect(lambda _=False, v=mode: self.set_links(v))
-        wait = m.addAction(icon("retry"), "Wait for a lost connection")
+        wait = m.addAction(icon("retry"), tr('Wait for a lost connection'))
         wait.setCheckable(True)
         wait.setChecked(self.engine.wait_online > 0)
-        wait.setToolTip("Keep transfers in the queue while the server can't be reached (up to an hour)")
+        wait.setToolTip(tr("Keep transfers in the queue while the server can't be reached (up to an hour)"))
         wait.toggled.connect(self.set_wait_online)
         return m
 
@@ -207,7 +212,7 @@ class QueueView(QWidget):
 
     def _custom_limit(self, direction: str) -> None:
         from PySide6.QtWidgets import QInputDialog
-        kb, ok = QInputDialog.getInt(self, "Speed limit", f"{direction.capitalize()} limit in KB/s (0 = unlimited):",
+        kb, ok = QInputDialog.getInt(self, tr('Speed limit'), tr('Upload limit in KB/s (0 = unlimited):') if direction == "upload" else tr('Download limit in KB/s (0 = unlimited):'),
                                      self.engine.limits[direction].rate // 1024, 0, 10_000_000, 64)
         if ok:
             self.set_limit(direction, kb)
@@ -223,14 +228,14 @@ class QueueView(QWidget):
     def _update_speed_tip(self) -> None:
         up = self.engine.limits["upload"].rate // 1024
         down = self.engine.limits["download"].rate // 1024
-        self.speed_btn.setToolTip(f"Speed limits: ↑ {self._fmt_limit(up)} · ↓ {self._fmt_limit(down)}")
+        self.speed_btn.setToolTip(tr('Speed limits: ↑ {0} · ↓ {1}', self._fmt_limit(up), self._fmt_limit(down)))
         limited = bool(up or down)
         self.speed_btn.setIcon(icon("gauge", C["warn"] if limited else None))
 
     def _sync_pause_button(self) -> None:
         p = self.engine.paused
         self.pause_btn.setIcon(icon("play" if p else "pause"))
-        self.pause_btn.setToolTip("Resume the queue" if p else "Pause the queue")
+        self.pause_btn.setToolTip(tr('Resume the queue') if p else tr('Pause the queue'))
         self._update_summary()
 
     def _toggle_pause(self) -> None:
@@ -262,10 +267,10 @@ class QueueView(QWidget):
         it.setData(3, Qt.UserRole, None if job.is_dir else frac)
         it.setData(3, Qt.UserRole + 1, status_color(job.status, C["accent"]))
         it.setText(4, human_speed(job.speed) if job.status == E.RUNNING else "")
-        status = job.error or STATUS_TEXT.get(job.status, job.status)
+        status = job.error or tr(STATUS_TEXT.get(job.status, job.status))
         if job.status == E.DONE and job.verified:
-            status = (f"Done ✓ {job.verified.upper()} verified" if job.verified not in ("unsupported",)
-                      else "Done (server can't checksum)")
+            status = (tr('Done ✓ {0} verified', job.verified.upper()) if job.verified not in ("unsupported",)
+                      else tr("Done (server can't checksum)"))
         if job.status == E.RUNNING and job.error:
             status = job.error
         it.setText(5, status)
@@ -282,13 +287,13 @@ class QueueView(QWidget):
         speed = sum(j.speed for j in jobs if j.status == E.RUNNING)
         parts = []
         if active:
-            parts.append(f"{active} in queue")
+            parts.append(tr('{0} in queue', active))
         if speed:
             parts.append(human_speed(speed))
         if any(j.waiting and j.status == E.QUEUED for j in jobs):
-            parts.append("waiting for the server")
+            parts.append(tr('waiting for the server'))
         if failed:
-            parts.append(f"{failed} failed")
+            parts.append(tr('{0} failed', failed))
         if self.engine.paused:
             parts.append("paused")
         up, down = self.engine.limits["upload"].rate, self.engine.limits["download"].rate
@@ -321,12 +326,12 @@ class QueueView(QWidget):
             return
         jid = it.data(0, Qt.UserRole)
         m = QMenu(self)
-        m.addAction(icon("x"), "Cancel", lambda: self.engine.cancel(jid))
-        m.addAction(icon("retry"), "Retry", lambda: self.engine.retry(jid))
+        m.addAction(icon("x"), tr('Cancel'), lambda: self.engine.cancel(jid))
+        m.addAction(icon("retry"), tr('Retry'), lambda: self.engine.retry(jid))
         job = next((j for j in self.engine.jobs if j.id == jid), None)
         if job is not None and job.status == E.QUEUED:
             m.addSeparator()
-            for label, where, ic in (("Move to the top (next)", "top", "up"), ("Move up", "up", "up"),
-                                     ("Move down", "down", "download"), ("Move to the bottom", "bottom", "download")):
+            for label, where, ic in ((tr('Move to the top (next)'), "top", "up"), (tr('Move up'), "up", "up"),
+                                     (tr('Move down'), "down", "download"), (tr('Move to the bottom'), "bottom", "download")):
                 m.addAction(icon(ic), label, lambda w=where: self._move(jid, w))
         m.exec(self.tree.viewport().mapToGlobal(pos))

@@ -17,6 +17,7 @@ from ..core.backends.local import LocalBackend
 from .bridge import on_ui
 from .fmt import human_size, human_time
 from .theme import C, icon, style_window
+from .i18n import tr
 
 
 
@@ -39,7 +40,7 @@ class SyncDialog(QDialog):
         self.plan: S.Plan | None = None
         self._cancel = False
         self._busy = False
-        self.setWindowTitle(f"Compare & sync · {self.site.label}")
+        self.setWindowTitle(tr('Compare & sync · {0}', self.site.label))
         self.resize(1080, 680)
         opt = profile.options if profile else S.SyncOptions(
             tolerance=2.0 if self.site.is_ssh else 60.0)
@@ -51,81 +52,77 @@ class SyncDialog(QDialog):
         paths = QHBoxLayout()
         self.local_dir = QLineEdit(profile.local_dir if profile else tab.local.path)
         self.remote_dir = QLineEdit(profile.remote_dir if profile else tab.remote.path)
-        paths.addWidget(QLabel("This computer"))
+        paths.addWidget(QLabel(tr('This computer')))
         paths.addWidget(self.local_dir, 1)
         paths.addWidget(QLabel("⇄"))
-        paths.addWidget(QLabel(self.site.label + ("  ·  PRODUCTION" if self.site.production else ""),
+        paths.addWidget(QLabel(self.site.label + (tr('  ·  PRODUCTION') if self.site.production else ""),
                                objectName="Prod" if self.site.production else ""))
         paths.addWidget(self.remote_dir, 1)
         lay.addLayout(paths)
 
         opts = QHBoxLayout()
         self.dir_group = QButtonGroup(self)
-        for i, (key, label) in enumerate(((S.UPLOAD, "Upload  →"), (S.DOWNLOAD, "←  Download"),
-                                          ("both", "⇄  Both ways"))):
+        for i, (key, label) in enumerate(((S.UPLOAD, tr('Upload  →')), (S.DOWNLOAD, tr('←  Download')),
+                                          ("both", tr('⇄  Both ways')))):
             rb = QRadioButton(label)
             rb.setProperty("key", key)
             rb.setChecked(opt.direction == key)
             self.dir_group.addButton(rb, i)
             opts.addWidget(rb)
-        self.mirror = QCheckBox("Mirror (delete extra files)")
+        self.mirror = QCheckBox(tr('Mirror (delete extra files)'))
         self.mirror.setChecked(opt.mirror)
-        self.mirror.setToolTip("Also delete files that don't exist on the source side. "
-                               "Every delete is listed below before anything happens.")
+        self.mirror.setToolTip(tr("Also delete files that don't exist on the source side. Every delete is listed below before anything happens."))
         opts.addSpacing(12)
         opts.addWidget(self.mirror)
-        self.backup = QCheckBox("Keep what it replaces or deletes")
+        self.backup = QCheckBox(tr('Keep what it replaces or deletes'))
         self.backup.setChecked(opt.backup)
-        self.backup.setToolTip("Move those files to .blamixfiles-backup on the same side, so that "
-                               "Sync → Undo last sync can put them back. On a web server, make sure "
-                               "that folder can't be downloaded.")
+        self.backup.setToolTip(tr("Move those files to .blamixfiles-backup on the same side, so that Sync → Undo last sync can put them back. On a web server, make sure that folder can't be downloaded."))
         self.backup_keep = opt.backup_keep
         opts.addWidget(self.backup)
         opts.addStretch(1)
-        opts.addWidget(QLabel("Compare by"))
+        opts.addWidget(QLabel(tr('Compare by')))
         self.compare_by = QComboBox()
-        self.compare_by.addItem("size + modified time", "mtime")
-        self.compare_by.addItem("size only", "size")
-        self.compare_by.addItem("content checksum (slow)", "checksum")
+        self.compare_by.addItem(tr('size + modified time'), "mtime")
+        self.compare_by.addItem(tr('size only'), "size")
+        self.compare_by.addItem(tr('content checksum (slow)'), "checksum")
         self.compare_by.setCurrentIndex(self.compare_by.findData(opt.compare))
         opts.addWidget(self.compare_by)
         lay.addLayout(opts)
 
         ex = QHBoxLayout()
-        ex.addWidget(QLabel("Skip"))
+        ex.addWidget(QLabel(tr('Skip')))
         self.excludes = QLineEdit(", ".join(opt.excludes))
-        self.excludes.setToolTip("What to leave out, comma separated, as in .gitignore: *.log, /build, "
-                                 "temp/, !keep.log")
+        self.excludes.setToolTip(tr('What to leave out, comma separated, as in .gitignore: *.log, /build, temp/, !keep.log'))
         ex.addWidget(self.excludes, 1)
-        self.gitignore = QCheckBox("Use .gitignore")
-        self.gitignore.setToolTip("Also leave out what the .gitignore files in the folder on this computer list")
+        self.gitignore = QCheckBox(tr('Use .gitignore'))
+        self.gitignore.setToolTip(tr('Also leave out what the .gitignore files in the folder on this computer list'))
         self.gitignore.setChecked(opt.gitignore)
         ex.addWidget(self.gitignore)
         self.tolerance = opt.tolerance
-        ex.addWidget(QLabel("Links"))
+        ex.addWidget(QLabel(tr('Links')))
         self.links = QComboBox()
         for mode, label in MODES.items():
             self.links.addItem(label, mode)
         self.links.setCurrentIndex(max(0, self.links.findData(opt.links)))
-        self.links.setToolTip("What to do with symbolic links")
+        self.links.setToolTip(tr('What to do with symbolic links'))
         ex.addWidget(self.links)
-        self.compare_btn = QPushButton(icon("refresh", C["on_accent"]), " Compare", objectName="Primary")
+        self.compare_btn = QPushButton(icon("refresh", C["on_accent"]), tr(' Compare'), objectName="Primary")
         self.compare_btn.clicked.connect(self.run_compare)
         ex.addWidget(self.compare_btn)
         lay.addLayout(ex)
 
         limits = QHBoxLayout()
-        limits.addWidget(QLabel("Only files"))
+        limits.addWidget(QLabel(tr('Only files')))
         self.limits: dict[str, QLineEdit] = {}
-        for key, label, hint, show in (("max_size", "up to", "any size", F.format_size),
-                                       ("min_size", "at least", "any size", F.format_size),
-                                       ("newer", "changed in the last", "7d, 12h", F.format_age),
-                                       ("older", "unchanged for", "30d, 2w", F.format_age)):
+        for key, label, hint, show in (("max_size", tr('up to'), tr('any size'), F.format_size),
+                                       ("min_size", tr('at least'), tr('any size'), F.format_size),
+                                       ("newer", tr('changed in the last'), "7d, 12h", F.format_age),
+                                       ("older", tr('unchanged for'), "30d, 2w", F.format_age)):
             limits.addWidget(QLabel(label))
             edit = QLineEdit(show(getattr(opt, key)))
             edit.setPlaceholderText(hint)
             edit.setMaximumWidth(90)
-            edit.setAccessibleName(f"Only files {label}")
+            edit.setAccessibleName(tr('Only files {0}', label))
             edit.textEdited.connect(lambda *_: self._invalidate())
             self.limits[key] = edit
             limits.addWidget(edit)
@@ -146,7 +143,7 @@ class SyncDialog(QDialog):
         self.tree.setObjectName("Files")
         self.tree.setRootIsDecorated(False)
         self.tree.setUniformRowHeights(True)
-        self.tree.setHeaderLabels(["Action", "Path", "Here", "On the server", "Why"])
+        self.tree.setHeaderLabels([tr('Action'), tr('Path'), tr('Here'), tr('On the server'), tr('Why')])
         h = self.tree.header()
         h.setSectionResizeMode(1, QHeaderView.Stretch)
         for i, w in ((0, 225), (2, 165), (3, 165), (4, 220)):
@@ -156,21 +153,21 @@ class SyncDialog(QDialog):
         lay.addWidget(self.tree, 1)
 
         bottom = QHBoxLayout()
-        self.summary = QLabel("Press Compare to see what would change. Nothing is changed until you press Apply.")
+        self.summary = QLabel(tr('Press Compare to see what would change. Nothing is changed until you press Apply.'))
         self.summary.setObjectName("Muted")
         self.summary.setWordWrap(True)
         bottom.addWidget(self.summary, 1)
-        self.hooks_btn = QPushButton(icon("bolt"), " After sync…")
-        self.hooks_btn.setToolTip("Run a command or call a webhook when the transfers are done")
+        self.hooks_btn = QPushButton(icon("bolt"), tr(' After sync…'))
+        self.hooks_btn.setToolTip(tr('Run a command or call a webhook when the transfers are done'))
         self.hooks_btn.clicked.connect(self.edit_hooks)
         bottom.addWidget(self.hooks_btn)
-        self.save_btn = QPushButton(icon("star"), " Save as profile")
+        self.save_btn = QPushButton(icon("star"), tr(' Save as profile'))
         self.save_btn.clicked.connect(self.save_profile)
         bottom.addWidget(self.save_btn)
-        close = QPushButton("Close")
+        close = QPushButton(tr('Close'))
         close.clicked.connect(self.reject)
         bottom.addWidget(close)
-        self.apply_btn = QPushButton(icon("play", C["on_accent"]), " Apply", objectName="Primary")
+        self.apply_btn = QPushButton(icon("play", C["on_accent"]), tr(' Apply'), objectName="Primary")
         self.apply_btn.setEnabled(False)
         self.apply_btn.clicked.connect(self.apply)
         bottom.addWidget(self.apply_btn)
@@ -202,11 +199,9 @@ class SyncDialog(QDialog):
         both = self.dir_group.checkedButton().property("key") == "both"
         self.mirror.setEnabled(not both)
         if both:
-            self.mirror.setToolTip("Two-way sync has no mirror mode. A saved profile remembers each run, "
-                                   "so a file deleted on one side is deleted on the other.")
+            self.mirror.setToolTip(tr('Two-way sync has no mirror mode. A saved profile remembers each run, so a file deleted on one side is deleted on the other.'))
         else:
-            self.mirror.setToolTip("Also delete files that don't exist on the source side. "
-                                   "Every delete is listed below before anything happens.")
+            self.mirror.setToolTip(tr("Also delete files that don't exist on the source side. Every delete is listed below before anything happens."))
         self._invalidate()
 
     def _invalidate(self) -> None:
@@ -214,7 +209,7 @@ class SyncDialog(QDialog):
             self.plan = None
             self.tree.clear()
             self.apply_btn.setEnabled(False)
-            self.summary.setText("Options changed: press Compare again.")
+            self.summary.setText(tr('Options changed: press Compare again.'))
 
     # ------------------------------------------------------------ compare
     def run_compare(self) -> None:
@@ -230,16 +225,16 @@ class SyncDialog(QDialog):
         if not local_root or not remote_root:
             return
         self._busy, self._cancel = True, False
-        self.compare_btn.setText(" Stop")
+        self.compare_btn.setText(tr(' Stop'))
         self.apply_btn.setEnabled(False)
         self.tree.clear()
-        self.summary.setText("Scanning …")
+        self.summary.setText(tr('Scanning …'))
         stop = lambda: self._cancel  # noqa: E731
         saved = self._saved_profile(local_root, remote_root)
 
         def progress(side):
             def cb(folder):
-                on_ui(lambda: self.summary.setText(f"Scanning {side}: {folder}"))
+                on_ui(lambda: self.summary.setText(tr('Scanning {0}: {1}', side, folder)))
             return cb
 
         # local and server are scanned at the same time
@@ -253,7 +248,7 @@ class SyncDialog(QDialog):
                 local_result["e"] = e
         def scan_remote(b):
             nonlocal rules
-            progress("here")(".gitignore files" if opt.gitignore else ".")
+            progress("here")(tr('.gitignore files') if opt.gitignore else ".")
             rules = S.make_filter(opt, local_root)        # both scans must use the same rules
             t = threading.Thread(target=scan_local, daemon=True)
             t.start()
@@ -266,7 +261,7 @@ class SyncDialog(QDialog):
             state = State(saved, self.site.id, local_root, remote_root) if saved else None
             plan = S.compare(local_result["v"], remote, local_root, remote_root, opt, state, rules)
             if plan.to_check:
-                S.resolve_checksums(plan, LocalBackend(), b, progress("both sides"), stop)
+                S.resolve_checksums(plan, LocalBackend(), b, progress(tr('both sides')), stop)
             return plan
         self.tab.remote_session.run(scan_remote, self._compared, self._failed)
 
@@ -278,12 +273,12 @@ class SyncDialog(QDialog):
 
     def _failed(self, msg: str) -> None:
         self._busy = False
-        self.compare_btn.setText(" Compare")
-        self.summary.setText("Stopped." if msg == "Cancelled" else f"✖ {msg}")
+        self.compare_btn.setText(tr(' Compare'))
+        self.summary.setText(tr('Stopped.') if msg == "Cancelled" else f"✖ {msg}")
 
     def _compared(self, plan: S.Plan) -> None:
         self._busy = False
-        self.compare_btn.setText(" Compare")
+        self.compare_btn.setText(tr(' Compare'))
         self.plan = plan
         self.tree.blockSignals(True)
         for a in plan.actions:
@@ -294,9 +289,8 @@ class SyncDialog(QDialog):
             it.setForeground(0, QColor(kind_color(a.kind)))
             if a.kind == S.CONFLICT and a.can_keep_both and plan.options.direction == "both":
                 a.enabled = False
-                it.setText(0, "Conflict: keep both?")
-                it.setToolTip(0, "Tick to keep both: the copy here is renamed “(conflict date)”, "
-                                 "and each side gets both files.")
+                it.setText(0, tr('Conflict: keep both?'))
+                it.setToolTip(0, tr('Tick to keep both: the copy here is renamed “(conflict date)”, and each side gets both files.'))
                 it.setCheckState(0, Qt.Unchecked)
             elif a.kind == S.CONFLICT:
                 a.enabled = False
@@ -310,7 +304,7 @@ class SyncDialog(QDialog):
             try:                      # already in step: that is what the next run compares against
                 S.remember(plan, [], self.site, None, LocalBackend())
             except Exception as e:  # noqa: BLE001
-                self.win.show_message(f"The sync history wasn't saved: {e}", True)
+                self.win.show_message(tr("The sync history wasn't saved: {0}", e), True)
 
     @staticmethod
     def _describe(e) -> str:
@@ -334,7 +328,7 @@ class SyncDialog(QDialog):
         text = p.summary()
         size = p.transfer_bytes()
         if size:
-            text += f" · {human_size(size)} to transfer"
+            text += tr(' · {0} to transfer', human_size(size))
         self.summary.setText(text)
         self.apply_btn.setEnabled(any(a.enabled for a in p.actions))
 
@@ -347,20 +341,19 @@ class SyncDialog(QDialog):
         if deletes:
             there = sum(a.kind == S.DELETE_REMOTE for a in deletes)
             here = len(deletes) - there
-            where = ("on the server" if not here else "on this computer" if not there
-                     else f"({there} on the server, {here} on this computer)")
+            where = (tr('on the server') if not here else tr('on this computer') if not there
+                     else tr('({0} on the server, {1} on this computer)', there, here))
             sample = "\n".join("  " + a.rel for a in deletes[:8]) + ("\n  …" if len(deletes) > 8 else "")
-            warn = (f"\n\n{self.site.label} is a PRODUCTION server." if self.site.production
+            warn = (tr('\n\n{0} is a PRODUCTION server.', self.site.label) if self.site.production
                     and there else "")
-            if QMessageBox.warning(self, "Delete files?",
-                                   f"This deletes {len(deletes)} item(s) {where}:\n\n{sample}{warn}\n\n"
-                                   "They are deleted after all transfers have succeeded. "
-                                   + ("They are kept in the rollback folder. " if p.options.backup
-                                      else "This can't be undone. ") + "Continue?",
+            if QMessageBox.warning(self, tr('Delete files?'),
+                                   tr('This deletes {0} item(s) {1}:\n\n{2}{3}\n\nThey are deleted after all transfers have succeeded. ', len(deletes), where, sample, warn)
+                                   + (tr('They are kept in the rollback folder. ') if p.options.backup
+                                      else tr("This can't be undone. ")) + tr('Continue?'),
                                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
                 return
         self.apply_btn.setEnabled(False)
-        self.summary.setText("Applying …")
+        self.summary.setText(tr('Applying …'))
         site = self.site
         if p.state is None:           # saved as a profile after the compare: remember this run too
             saved = self._saved_profile(p.local_root, p.remote_root)
@@ -374,13 +367,13 @@ class SyncDialog(QDialog):
     def _applied(self, jobs) -> None:
         n = len(jobs)
         deletes = len(S.pending_deletes(self.plan))
-        text = f"Sync: {n} transfer(s) queued" if n else "Sync: done"
+        text = tr('Sync: {0} transfer(s) queued', n) if n else tr('Sync: done')
         if n and deletes:
-            text += f"; {deletes} item(s) will be deleted when they have succeeded"
+            text += tr('; {0} item(s) will be deleted when they have succeeded', deletes)
         self.win.show_message(text, False)
         hooks = None
         if self.after_command.strip() or self.webhook_url.strip():
-            hooks = (self.profile_name or f"{self.site.label} sync", self.after_command, self.webhook_url,
+            hooks = (self.profile_name or tr('{0} sync', self.site.label), self.after_command, self.webhook_url,
                      {"site": self.site.label, "local": self.local_dir.text().strip(),
                       "remote": self.remote_dir.text().strip()})
         tab = self.tab
@@ -399,7 +392,7 @@ class SyncDialog(QDialog):
     # ------------------------------------------------------------ hooks
     def _hooks_label(self) -> None:
         on = bool(self.after_command.strip() or self.webhook_url.strip())
-        self.hooks_btn.setText(" After sync ✓" if on else " After sync…")
+        self.hooks_btn.setText(tr(' After sync ✓') if on else tr(' After sync…'))
 
     def edit_hooks(self) -> None:
         from .tools import HooksDialog
@@ -418,18 +411,17 @@ class SyncDialog(QDialog):
     # ------------------------------------------------------------ profiles
     def save_profile(self) -> None:
         if self.site.id not in self.win.store.sites:
-            QMessageBox.information(self, "Save profile", "Save this connection as a site first "
-                                    "(profiles belong to a saved site).")
+            QMessageBox.information(self, tr('Save profile'), tr('Save this connection as a site first (profiles belong to a saved site).'))
             return
-        name, ok = QInputDialog.getText(self, "Save sync profile", "Profile name:",
-                                        text=self.profile_name or f"{self.site.label} sync")
+        name, ok = QInputDialog.getText(self, tr('Save sync profile'), tr('Profile name:'),
+                                        text=self.profile_name or tr('{0} sync', self.site.label))
         name = name.strip()
         if not (ok and name):
             return
         try:
             options = self.options()
         except ValueError as e:
-            QMessageBox.warning(self, "Save profile", str(e))
+            QMessageBox.warning(self, tr('Save profile'), str(e))
             return
         prof = S.SyncProfile(name, self.site.id, self.local_dir.text().strip(),
                              self.remote_dir.text().strip(), options,
@@ -437,6 +429,5 @@ class SyncDialog(QDialog):
         self.win.store.save_profile(prof.to_dict())
         self.profile_name = name
         self.win.reload_profiles()
-        self.win.show_message(f"Saved sync profile “{name}”. Run it from the Sync menu or: "
-                              f"blamixfiles sync \"{name}\"", False)
+        self.win.show_message(tr('Saved sync profile “{0}”. Run it from the Sync menu or: blamixfiles sync "{1}"', name, name), False)
 

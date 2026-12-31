@@ -13,13 +13,14 @@ from PySide6.QtWidgets import QCheckBox, QFileDialog, QMessageBox
 from ..core.external_edit import ExternalEdit, ExternalEdits
 from ..paths import data_dir
 from .bridge import on_ui
+from .i18n import tr
 
 
 def launch(program: str, path: str) -> None:
     """Open `path` in `program` ("" = whatever the system opens that file type with)."""
     if not program:
         if not QDesktopServices.openUrl(QUrl.fromLocalFile(path)):
-            raise OSError(f"No app is set up to open {os.path.basename(path)}")
+            raise OSError(tr('No app is set up to open {0}', os.path.basename(path)))
         return
     if sys.platform == "darwin" and program.endswith(".app"):
         subprocess.Popen(["open", "-a", program, path])
@@ -44,19 +45,19 @@ class ExternalEditor(QObject):
 
     def choose_program(self) -> bool:
         start = os.environ.get("ProgramFiles", "/Applications" if sys.platform == "darwin" else "/usr/bin")
-        flt = "Programs (*.exe)" if sys.platform == "win32" else "All files (*)"
-        path, _ = QFileDialog.getOpenFileName(self.win, "Program to edit files with", start, flt)
+        flt = tr('Programs (*.exe)') if sys.platform == "win32" else tr('All files (*)')
+        path, _ = QFileDialog.getOpenFileName(self.win, tr('Program to edit files with'), start, flt)
         if not path:
             return False
         self.win.settings["external_editor"] = path
         self.win.settings.save()
-        self.win.show_message(f"Files will open in {os.path.basename(path)}")
+        self.win.show_message(tr('Files will open in {0}', os.path.basename(path)))
         return True
 
     def use_default_app(self) -> None:
         self.win.settings["external_editor"] = ""
         self.win.settings.save()
-        self.win.show_message("Files will open in the system's default app")
+        self.win.show_message(tr("Files will open in the system's default app"))
 
     # ------------------------------------------------------------ open
     def open(self, session, entry) -> None:
@@ -76,7 +77,7 @@ class ExternalEditor(QObject):
         def fetch(b):
             st = b.stat(entry.path)
             if st is None:
-                raise FileNotFoundError(2, "File not found", entry.path)
+                raise FileNotFoundError(2, tr('File not found'), entry.path)
             tmp = local + ".part"
             with open(tmp, "wb") as f:
                 b.download(entry.path, f)
@@ -84,24 +85,24 @@ class ExternalEditor(QObject):
             if st.mtime:
                 os.utime(local, (st.mtime, st.mtime))
             return st
-        session.log(f"Downloading {entry.name} to edit it in another app …")
+        session.log(tr('Downloading {0} to edit it in another app …', entry.name))
 
         def done(st):
             edit = self.edits.add(ExternalEdit(site=site, session=session, remote_path=entry.path,
                                                local_path=local, remote_mtime=st.mtime, remote_size=st.size))
             self._launch(edit)
             self.timer.start()
-        session.run(fetch, done, lambda msg: self.win.show_message(f"Couldn't open {entry.name}: {msg}", True))
+        session.run(fetch, done, lambda msg: self.win.show_message(tr("Couldn't open {0}: {1}", entry.name, msg), True))
 
     def _launch(self, edit: ExternalEdit) -> None:
         try:
             launch(self.program, edit.local_path)
         except OSError as e:
-            self.win.show_message(f"{e}. Choose a program: right-click → Edit in another app → Choose program…", True)
+            self.win.show_message(tr('{0}. Choose a program: right-click → Edit in another app → Choose program…', e), True)
             return
-        who = os.path.basename(self.program) if self.program else "the default app"
-        edit.session.log(f"Editing {edit.remote_path} in {who}: saves there are uploaded back here")
-        self.win.show_message(f"{edit.name} is open in {who}. Save it there to upload it again.")
+        who = os.path.basename(self.program) if self.program else tr('the default app')
+        edit.session.log(tr('Editing {0} in {1}: saves there are uploaded back here', edit.remote_path, who))
+        self.win.show_message(tr('{0} is open in {1}. Save it there to upload it again.', edit.name, who))
         self._update_status()
 
     # ------------------------------------------------------------ watching
@@ -119,17 +120,16 @@ class ExternalEditor(QObject):
         must_ask = edit.ask or getattr(site, "production", False)
         if must_ask:
             self._busy.add(id(edit))
-            box = QMessageBox(QMessageBox.Question, "Upload changes?",
-                              f"<b>{edit.name}</b> was saved in the other app.<br>"
-                              f"Upload it to <b>{site.label}</b>:{edit.remote_path}?"
-                              + ("<br><br><b style='color:#ff6b6b'>This is a production site.</b>"
+            box = QMessageBox(QMessageBox.Question, tr('Upload changes?'),
+                              tr('<b>{0}</b> was saved in the other app.<br>Upload it to <b>{1}</b>:{2}?', edit.name, site.label, edit.remote_path)
+                              + (tr("<br><br><b style='color:#ff6b6b'>This is a production site.</b>")
                                  if getattr(site, "production", False) else ""),
                               QMessageBox.Yes | QMessageBox.No, self.win)
-            box.button(QMessageBox.Yes).setText("Upload")
-            box.button(QMessageBox.No).setText("Not now")
+            box.button(QMessageBox.Yes).setText(tr('Upload'))
+            box.button(QMessageBox.No).setText(tr('Not now'))
             cb = None
             if not getattr(site, "production", False):
-                cb = QCheckBox("Upload this file's next saves without asking")
+                cb = QCheckBox(tr("Upload this file's next saves without asking"))
                 box.setCheckBox(cb)
             answer = box.exec()
             self._busy.discard(id(edit))
@@ -149,7 +149,7 @@ class ExternalEditor(QObject):
             data = open(local, "rb").read()
         except OSError as e:
             self._busy.discard(id(edit))
-            self.win.show_message(f"Can't read {local}: {e}", True)
+            self.win.show_message(tr("Can't read {0}: {1}", local, e), True)
             return
         self.edits.accepted(edit)                    # this version; a new save is offered again
 
@@ -167,29 +167,27 @@ class ExternalEditor(QObject):
                 self._conflict(edit, st)
                 return
             self.edits.uploaded(edit, st.mtime if st else 0.0, st.size if st else len(data))
-            edit.session.log(f"Uploaded {remote} (edited in another app)")
-            self.win.show_message(f"Uploaded {edit.name} to {edit.site.label}")
+            edit.session.log(tr('Uploaded {0} (edited in another app)', remote))
+            self.win.show_message(tr('Uploaded {0} to {1}', edit.name, edit.site.label))
             self.win._refresh_panes_of(edit.session)
             self._update_status()
 
         def failed(msg):
             self._busy.discard(id(edit))
             edit._sig = (0, 0)                        # offer it again on the next poll
-            self.win.show_message(f"Upload of {edit.name} failed: {msg}", True)
+            self.win.show_message(tr('Upload of {0} failed: {1}', edit.name, msg), True)
         edit.session.run(push, done, failed)
 
     def _conflict(self, edit: ExternalEdit, st) -> None:
-        box = QMessageBox(QMessageBox.Warning, "Changed on the server",
-                          f"<b>{edit.remote_path}</b> was changed on {edit.site.label} after you opened it "
-                          "(by someone else, or another app).<br><br>"
-                          "Overwrite it with your version, or keep the server's version?",
+        box = QMessageBox(QMessageBox.Warning, tr('Changed on the server'),
+                          tr("<b>{0}</b> was changed on {1} after you opened it (by someone else, or another app).<br><br>Overwrite it with your version, or keep the server's version?", edit.remote_path, edit.site.label),
                           QMessageBox.Yes | QMessageBox.Cancel, self.win)
-        box.button(QMessageBox.Yes).setText("Overwrite")
-        box.button(QMessageBox.Cancel).setText("Keep server version")
+        box.button(QMessageBox.Yes).setText(tr('Overwrite'))
+        box.button(QMessageBox.Cancel).setText(tr('Keep server version'))
         if box.exec() == QMessageBox.Yes:
             self._upload(edit, force=True)
         else:
-            edit.session.log(f"Not uploaded: {edit.remote_path} changed on the server", True)
+            edit.session.log(tr('Not uploaded: {0} changed on the server', edit.remote_path), True)
             self.edits.uploaded(edit, st.mtime, st.size)   # their version is now the base
 
     # ------------------------------------------------------------ bookkeeping
@@ -201,8 +199,7 @@ class ExternalEditor(QObject):
     def forget_session(self, session) -> None:
         gone = self.edits.forget_session(session)
         if gone:
-            self.win.show_message(f"{len(gone)} file(s) open in other apps won't be uploaded any more "
-                                  "(the site tab was closed)", True)
+            self.win.show_message(tr("{0} file(s) open in other apps won't be uploaded any more (the site tab was closed)", len(gone)), True)
         self._update_status()
 
     def _update_status(self) -> None:

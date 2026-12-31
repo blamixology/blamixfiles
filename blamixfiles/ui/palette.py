@@ -5,6 +5,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QFrame, QLabel, QLineEdit, QListWidget, QListWidgetItem, QVBoxLayout
 
 from .theme import C, icon
+from .i18n import tr
 
 
 class Bookmarks:
@@ -49,7 +50,7 @@ class CommandPalette(QDialog):
         outer.addWidget(frame)
         lay = QVBoxLayout(frame)
         lay.setContentsMargins(6, 6, 6, 6)
-        self.q = QLineEdit(placeholderText=placeholder or "Search sites, bookmarks, sync profiles and actions, or type an address")
+        self.q = QLineEdit(placeholderText=placeholder or tr('Search sites, bookmarks, sync profiles and actions, or type an address'))
         lay.addWidget(self.q)
         line = QFrame()
         line.setFixedHeight(1)
@@ -105,7 +106,7 @@ class CommandPalette(QDialog):
         scored.sort(key=lambda x: -x[0])
         qs = q.strip()
         if qs and ("@" in qs or "." in qs or "://" in qs) and " " not in qs:
-            it = QListWidgetItem(icon("bolt", C["accent"]), f"Quick connect  ›  {qs}")
+            it = QListWidgetItem(icon("bolt", C["accent"]), tr('Quick connect  ›  {0}', qs))
             it.setData(Qt.UserRole, ("quick", qs))
             self.list.addItem(it)
         for _sc, (title, sub, cb, ico) in scored[:60]:
@@ -127,8 +128,7 @@ class CommandPalette(QDialog):
             self.list.setFixedHeight(row * min(n, self.MAX_ROWS) + 2 * self.list.frameWidth() + 4)
         else:
             q = self.q.text().strip()
-            self.empty.setText(f"Nothing matches “{q}”.\n"
-                               "Tip: type an address (sftp://user@host, ftp://…, s3://…) to quick-connect.")
+            self.empty.setText(tr('Nothing matches “{0}”.\nTip: type an address (sftp://user@host, ftp://…, s3://…) to quick-connect.', q))
         # re-measure now (hidden/shown children otherwise keep the old height)
         for lay in (self.frame.layout(), self.layout()):
             lay.invalidate()

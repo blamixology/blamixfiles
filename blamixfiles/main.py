@@ -46,12 +46,13 @@ def main() -> None:
     from .models import Store
     from .paths import assets_dir, vault_path
     from .settings import Settings
-    from .ui import theme
+    from .ui import i18n, theme
     from .vault import Vault, VaultError, WrongPassword
 
     # the theme must be chosen before any widget module is imported (they read its colors)
     settings = Settings()
     theme.set_theme(os.environ.get("BLAMIXFILES_THEME") or settings["theme"], app)
+    i18n.set_language(settings["language"], app)
 
     from .ui.bridge import init_bridge
     from .ui.dialogs import UnlockDialog

@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (QDialog, QFileDialog, QHBoxLayout, QInputDialog, 
 from .. import __version__, updater
 from .bridge import on_ui
 from .theme import C, icon, style_window
+from .i18n import tr
 
 CHECK_EVERY = 20 * 3600          # seconds between automatic checks
 
@@ -27,35 +28,35 @@ class UpdateDialog(QDialog):
     def __init__(self, release, current: str, can_install: bool, parent=None):
         super().__init__(parent)
         self.choice = "later"
-        self.setWindowTitle("Update available")
+        self.setWindowTitle(tr('Update available'))
         self.setMinimumSize(640, 440)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(22, 20, 22, 18)
         lay.setSpacing(10)
-        lay.addWidget(QLabel(f"BlamixFiles {release.version} is available", objectName="H2"))
-        lay.addWidget(QLabel(f"You have {current}.", objectName="Muted"))
+        lay.addWidget(QLabel(tr('BlamixFiles {0} is available', release.version), objectName="H2"))
+        lay.addWidget(QLabel(tr('You have {0}.', current), objectName="Muted"))
         notes = QTextBrowser()
         notes.setOpenExternalLinks(True)
-        notes.setMarkdown(release.notes or "_No release notes._")
+        notes.setMarkdown(release.notes or tr('_No release notes._'))
         lay.addWidget(notes, 1)
         if not can_install:
-            hint = QLabel("This copy can't update itself: use the release page to download the new version.",
+            hint = QLabel(tr("This copy can't update itself: use the release page to download the new version."),
                           objectName="Hint")
             hint.setWordWrap(True)
             lay.addWidget(hint)
         row = QHBoxLayout()
-        skip = QPushButton("Skip this version")
+        skip = QPushButton(tr('Skip this version'))
         skip.clicked.connect(lambda: self._done("skip"))
-        page = QPushButton(icon("link"), " Release page")
+        page = QPushButton(icon("link"), tr(' Release page'))
         page.clicked.connect(lambda: self._done("page"))
-        later = QPushButton("Later")
+        later = QPushButton(tr('Later'))
         later.clicked.connect(lambda: self._done("later"))
         row.addWidget(skip)
         row.addStretch(1)
         row.addWidget(later)
         row.addWidget(page)
         if can_install:
-            install = QPushButton(icon("download", C["on_accent"]), " Install && restart", objectName="Primary")
+            install = QPushButton(icon("download", C["on_accent"]), tr(' Install && restart'), objectName="Primary")
             install.setDefault(True)
             install.clicked.connect(lambda: self._done("install"))
             row.addWidget(install)
@@ -90,8 +91,7 @@ class Updates(QObject):
         s = self.win.settings
         if updater.update_check_policy() is False:
             if manual:
-                QMessageBox.information(self.win, "Updates", "Update checks are turned off by your administrator. "
-                                        "To update, use Help → Install update from file.")
+                QMessageBox.information(self.win, tr('Updates'), tr('Update checks are turned off by your administrator. To update, use Help → Install update from file.'))
             return
         if not manual:
             if not updater.updates_allowed(s):
@@ -99,7 +99,7 @@ class Updates(QObject):
             if time.time() - float(s["last_update_check"] or 0) < CHECK_EVERY:
                 return
         else:
-            self.win.show_message("Checking for updates …")
+            self.win.show_message(tr('Checking for updates …'))
 
         def run():
             try:
@@ -116,23 +116,23 @@ class Updates(QObject):
             self.win.show_message("")
         if err:
             if manual:
-                QMessageBox.warning(self.win, "Updates", err)
+                QMessageBox.warning(self.win, tr('Updates'), err)
             return
         s["last_update_check"] = time.time()
         s.save()
         if not rel:
             self.button.hide()
             if manual:
-                QMessageBox.information(self.win, "Updates", f"You're up to date (BlamixFiles {__version__}).")
+                QMessageBox.information(self.win, tr('Updates'), tr("You're up to date (BlamixFiles {0}).", __version__))
             return
         self.release = rel
-        self.button.setText(f"⬆  Update {rel.version}")
+        self.button.setText(tr('⬆  Update {0}', rel.version))
         if manual:
             self.button.show()
             self.show_update(rel)
         elif rel.version != s["skip_version"]:
             self.button.show()
-            self.win.show_message(f"BlamixFiles {rel.version} is available: click the button on the right.")
+            self.win.show_message(tr('BlamixFiles {0} is available: click the button on the right.', rel.version))
 
     # ------------------------------------------------------------ install
     def show_update(self, rel) -> None:
@@ -147,7 +147,7 @@ class Updates(QObject):
             self.button.hide()
         elif dlg.choice == "page":
             QDesktopServices.openUrl(QUrl(rel.page))
-        elif dlg.choice == "install" and asset and updater.can_self_update() and self._confirm_quit("install the update"):
+        elif dlg.choice == "install" and asset and updater.can_self_update() and self._confirm_quit(tr('install the update')):
             self._download(asset)
 
     def _confirm_quit(self, what: str) -> bool:
@@ -155,23 +155,23 @@ class Updates(QObject):
         parts = []
         dirty = win.unsaved_editors()
         if dirty:
-            parts.append(f"{len(dirty)} unsaved file(s)")
+            parts.append(tr('{0} unsaved file(s)', len(dirty)))
         busy = win.engine.pending()
         if busy:
-            parts.append(f"{busy} transfer(s) not finished (saved sites resume next time)")
-        msg = f"BlamixFiles will close to {what} and start again."
+            parts.append(tr('{0} transfer(s) not finished (saved sites resume next time)', busy))
+        msg = tr('BlamixFiles will close to {0} and start again.', what)
         if parts:
-            msg += "\n\n" + " and ".join(parts).capitalize() + " will be lost or paused."
-        return QMessageBox.question(win, "Install update?", msg + "\n\nContinue?") == QMessageBox.Yes
+            msg += "\n\n" + tr(' and ').join(parts).capitalize() + tr(' will be lost or paused.')
+        return QMessageBox.question(win, tr('Install update?'), msg + tr('\n\nContinue?')) == QMessageBox.Yes
 
     def _download(self, asset) -> None:
         self.button.setEnabled(False)
         self.button.show()
-        self.button.setText("Downloading update …")
+        self.button.setText(tr('Downloading update …'))
 
         def progress(done: int, total: int) -> None:
             if total:
-                on_ui(lambda: self.button.setText(f"Downloading update … {done * 100 // total}%"))
+                on_ui(lambda: self.button.setText(tr('Downloading update … {0}%', done * 100 // total)))
 
         def run():
             try:
@@ -184,8 +184,8 @@ class Updates(QObject):
     def _downloaded(self, path: str, err: str) -> None:
         self.button.setEnabled(True)
         if err:
-            self.button.setText(f"⬆  Update {self.release.version}")
-            QMessageBox.warning(self.win, "Update failed", err)
+            self.button.setText(tr('⬆  Update {0}', self.release.version))
+            QMessageBox.warning(self.win, tr('Update failed'), err)
             return
         self._apply(Path(path))
 
@@ -193,7 +193,7 @@ class Updates(QObject):
         try:
             updater.apply_update(path, kind)
         except updater.UpdateError as e:
-            QMessageBox.warning(self.win, "Update failed", str(e))
+            QMessageBox.warning(self.win, tr('Update failed'), str(e))
             return
         self.win.force_quit = True
         self.win.close()          # saves settings, tabs and the queue (closeEvent)
@@ -210,34 +210,31 @@ class Updates(QObject):
         if kind in ("linux", "mac") and not updater.can_self_update(kind):
             problem = updater.check_update_file(Path("x"), kind)
         if problem:
-            QMessageBox.information(win, "Install update from file", problem)
+            QMessageBox.information(win, tr('Install update from file'), problem)
             return
-        filt = {"msi": "BlamixFiles installer (*.msi)", "portable": "BlamixFiles portable (*.zip)",
-                "mac": "BlamixFiles for macOS (*.zip)", "linux": "BlamixFiles for Linux (*.tar.gz)"}[kind]
-        path, _ = QFileDialog.getOpenFileName(win, "Install update from file", str(Path.home() / "Downloads"), filt)
+        filt = {"msi": tr('BlamixFiles installer (*.msi)'), "portable": tr('BlamixFiles portable (*.zip)'),
+                "mac": tr('BlamixFiles for macOS (*.zip)'), "linux": tr('BlamixFiles for Linux (*.tar.gz)')}[kind]
+        path, _ = QFileDialog.getOpenFileName(win, tr('Install update from file'), str(Path.home() / tr('Downloads')), filt)
         if not path:
             return
         problem = updater.check_update_file(Path(path), kind)
         if problem:
-            QMessageBox.warning(win, "Install update from file", problem)
+            QMessageBox.warning(win, tr('Install update from file'), problem)
             return
         digest = updater.sha256_of(Path(path))
         ver = updater.file_version(Path(path))
         if ver and not updater.is_newer(ver, __version__) and QMessageBox.question(
-                win, "Install update from file",
-                f"{Path(path).name} is version {ver}; you have {__version__}. Install it anyway?") != QMessageBox.Yes:
+                win, tr('Install update from file'),
+                tr('{0} is version {1}; you have {2}. Install it anyway?', Path(path).name, ver, __version__)) != QMessageBox.Yes:
             return
         expected, ok = QInputDialog.getText(
-            win, "Check the file",
-            f"<b>{Path(path).name}</b>{f' (version {ver})' if ver else ''}<br><br>"
-            f"SHA-256: <code>{digest}</code><br><br>"
-            "Compare it with the checksum on the release page (each download lists its sha256). "
-            "Paste the expected value to check automatically, or leave empty:")
+            win, tr('Check the file'),
+            tr('<b>{0}</b>{1}<br><br>SHA-256: <code>{2}</code><br><br>Compare it with the checksum on the release page (each download lists its sha256). Paste the expected value to check automatically, or leave empty:', Path(path).name, tr(' (version {0})', ver) if ver else '', digest))
         if not ok:
             return
         problem = updater.check_update_file(Path(path), kind, expected)
         if problem:
-            QMessageBox.warning(win, "Install update from file", problem)
+            QMessageBox.warning(win, tr('Install update from file'), problem)
             return
-        if self._confirm_quit("install the update"):
+        if self._confirm_quit(tr('install the update')):
             self._apply(Path(path), kind)

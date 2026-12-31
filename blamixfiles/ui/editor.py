@@ -21,6 +21,7 @@ from .fmt import human_size
 from .platform_ui import MONO_DEFAULT
 from .session import Session
 from .theme import C, icon, is_dark
+from .i18n import N_, tr
 
 FULL_LEX_LIMIT = 1_000_000     # whole-document lexing (correct multi-line strings/comments) below this
 COMPARE_LIMIT = 2_000_000      # before saving, compare the server copy byte-for-byte up to this size
@@ -387,12 +388,12 @@ class FindBar(QWidget):
         self.ed = editor
         lay = QHBoxLayout(self)
         lay.setContentsMargins(8, 6, 8, 6)
-        self.find = QLineEdit(placeholderText="Find")
-        self.repl = QLineEdit(placeholderText="Replace")
+        self.find = QLineEdit(placeholderText=tr('Find'))
+        self.repl = QLineEdit(placeholderText=tr('Replace'))
         self.case = QCheckBox("Aa")
-        self.case.setToolTip("Match case")
+        self.case.setToolTip(tr('Match case'))
         self.regex = QCheckBox(".*")
-        self.regex.setToolTip("Regular expression")
+        self.regex.setToolTip(tr('Regular expression'))
         self.info = QLabel("", objectName="Hint")
         lay.addWidget(self.find, 2)
         prev_b = QPushButton("↑")
@@ -402,8 +403,8 @@ class FindBar(QWidget):
         lay.addWidget(self.case)
         lay.addWidget(self.regex)
         lay.addWidget(self.repl, 2)
-        one = QPushButton("Replace")
-        every = QPushButton("All")
+        one = QPushButton(tr('Replace'))
+        every = QPushButton(tr('All'))
         lay.addWidget(one)
         lay.addWidget(every)
         lay.addWidget(self.info)
@@ -448,7 +449,7 @@ class FindBar(QWidget):
             c.movePosition(QTextCursor.End if backwards else QTextCursor.Start)
             self.ed.setTextCursor(c)
             found = self.ed.find(rx, flags)
-        self.info.setText("" if found else "No matches")
+        self.info.setText("" if found else tr('No matches'))
         return found
 
     def replace_one(self) -> None:
@@ -470,24 +471,24 @@ class FindBar(QWidget):
             n += 1
             cur = self.ed.document().find(rx, cur.position())
         c.endEditBlock()
-        self.info.setText(f"{n} replaced")
+        self.info.setText(tr('{0} replaced', n))
 
 
 class DiffDialog(QDialog):
     def __init__(self, name: str, mine: str, theirs: str, parent=None,
-                 left: str = "on the server", right: str = "your version"):
+                 left: str = N_('on the server'), right: str = N_('your version')):
         super().__init__(parent)
-        self.setWindowTitle(f"Changes: {name}")
+        self.setWindowTitle(tr('Changes: {0}', name))
         self.resize(900, 600)
         lay = QVBoxLayout(self)
         view = QPlainTextEdit(readOnly=True)
         view.setFont(mono_font())
         diff = difflib.unified_diff(theirs.splitlines(), mine.splitlines(),
-                                    left, right, lineterm="")
-        view.setPlainText("\n".join(diff) or "No differences.")
+                                    tr(left), tr(right), lineterm="")
+        view.setPlainText("\n".join(diff) or tr('No differences.'))
         Highlighter(view.document(), _diff_lexer()).start()
         lay.addWidget(view)
-        close = QPushButton("Close")
+        close = QPushButton(tr('Close'))
         close.clicked.connect(self.accept)
         lay.addWidget(close, 0, Qt.AlignRight)
 
@@ -543,14 +544,14 @@ class EditorTab(QWidget):
         where.setObjectName("Muted")
         bl.addWidget(where, 1)
         if session.site is not None and session.site.production:
-            bl.addWidget(QLabel("PRODUCTION", objectName="Prod"))
+            bl.addWidget(QLabel(tr('PRODUCTION'), objectName="Prod"))
         # Markdown files: the text, side by side with the formatted page, or only the page
         self.md_buttons: dict[str, QToolButton] = {}
         self.md_group = QButtonGroup(self)
         self.md_group.setExclusive(True)
-        for mode, text, tip in (("text", "Text", "Only the text"),
-                                ("split", "Side by side", "The text and the formatted page next to each other"),
-                                ("preview", "Preview", "Only the formatted page")):
+        for mode, text, tip in (("text", tr('Text'), tr('Only the text')),
+                                ("split", tr('Side by side'), tr('The text and the formatted page next to each other')),
+                                ("preview", tr('Preview'), tr('Only the formatted page'))):
             b = QToolButton()
             b.setText(text)
             b.setToolTip(tip)
@@ -561,28 +562,28 @@ class EditorTab(QWidget):
             self.md_buttons[mode] = b
             bl.addWidget(b)
             b.hide()
-        self.save_btn = QPushButton(icon("save", C["on_accent"]), " Save", objectName="Primary")
+        self.save_btn = QPushButton(icon("save", C["on_accent"]), tr(' Save'), objectName="Primary")
         self.save_btn.clicked.connect(self.save)
         self.save_btn.setEnabled(False)
         bl.addWidget(self.save_btn)
         ext_b = QToolButton()
         ext_b.setIcon(icon("code"))
-        ext_b.setToolTip("Open in another app (VS Code, Notepad++, …): saves there are uploaded back")
+        ext_b.setToolTip(tr('Open in another app (VS Code, Notepad++, …): saves there are uploaded back'))
         ext_b.clicked.connect(self.open_external.emit)
         bl.addWidget(ext_b)
         reload_b = QToolButton()
         reload_b.setIcon(icon("refresh"))
-        reload_b.setToolTip("Reload from " + ("disk" if session.is_local else "server"))
+        reload_b.setToolTip(tr('Reload from ') + (tr('disk') if session.is_local else tr('server')))
         reload_b.clicked.connect(self.reload)
         bl.addWidget(reload_b)
         lay.addWidget(bar)
         self.ed = CodeEditor()
         self.ed.setReadOnly(True)
-        self.ed.setPlainText("Loading …")
+        self.ed.setPlainText(tr('Loading …'))
         # the formatted page (Qt draws it: headings, tables, lists, code, links), next to the text
         self.preview = QTextBrowser()
         self.preview.setOpenExternalLinks(True)
-        self.preview.setAccessibleName("Formatted page")
+        self.preview.setAccessibleName(tr('Formatted page'))
         self._preview_style()
         self.preview.hide()
         self.split = QSplitter(Qt.Horizontal)
@@ -627,15 +628,14 @@ class EditorTab(QWidget):
         def fetch(b):
             st = b.stat(self.path)
             if st is None:
-                raise FileNotFoundError(2, "File not found", self.path)
+                raise FileNotFoundError(2, tr('File not found'), self.path)
             if st.size > VIEW_LIMIT:
-                raise NotText(f"{human_size(st.size)} is too big to open here. Download it instead.")
+                raise NotText(tr('{0} is too big to open here. Download it instead.', human_size(st.size)))
             return st, b.read_bytes(self.path)
         self.session.run(fetch, self._loaded, self._load_failed)
 
     def _load_failed(self, msg: str) -> None:
-        self.ed.setPlainText(f"Can't open this file:\n\n{msg}\n\n"
-                             "To work on it anyway, use 'Open in another app' (the </> button above).")
+        self.ed.setPlainText(tr("Can't open this file:\n\n{0}\n\nTo work on it anyway, use 'Open in another app' (the </> button above).", msg))
         self.message.emit(msg, True)
 
     def _loaded(self, result) -> None:
@@ -649,7 +649,7 @@ class EditorTab(QWidget):
         self.base_hash = hashlib.sha256(data).hexdigest()
         self.base_text = text
         lexer = guess_lexer(self.path, text)
-        self.lexer_name = lexer.name if lexer is not None else "Plain text"
+        self.lexer_name = lexer.name if lexer is not None else tr('Plain text')
         self.ed.comment = comment_prefix(self.lexer_name)
         uses_tabs = sum(1 for ln in text.split("\n", 2000)[:2000] if ln.startswith("\t"))
         uses_spaces = sum(1 for ln in text.split("\n", 2000)[:2000] if ln.startswith("  "))
@@ -667,7 +667,7 @@ class EditorTab(QWidget):
         self.ed.moveCursor(QTextCursor.Start)
         self._update_status()
         if read_only:
-            self.message.emit(f"{self.name} is larger than {human_size(EDIT_LIMIT)}: opened read-only", False)
+            self.message.emit(tr('{0} is larger than {1}: opened read-only', self.name, human_size(EDIT_LIMIT)), False)
         if self.markdown:
             self.set_view(EditorTab.md_view)
         self.title_changed.emit(self.tab_title())
@@ -759,7 +759,7 @@ class EditorTab(QWidget):
         return bool(widths) and min(widths) == 2
 
     def reload(self) -> None:
-        if self.dirty and QMessageBox.question(self, "Reload", "Discard your changes and reload?") != QMessageBox.Yes:
+        if self.dirty and QMessageBox.question(self, tr('Reload'), tr('Discard your changes and reload?')) != QMessageBox.Yes:
             return
         self.loaded = False
         self.load()
@@ -773,14 +773,13 @@ class EditorTab(QWidget):
             data = encode(text, self.meta)
         except UnicodeEncodeError:
             if QMessageBox.question(
-                    self, "Encoding", f"Some characters can't be saved as {self.meta.encoding}. "
-                    "Save the file as UTF-8 instead?") != QMessageBox.Yes:
+                    self, tr('Encoding'), tr("Some characters can't be saved as {0}. Save the file as UTF-8 instead?", self.meta.encoding)) != QMessageBox.Yes:
                 return
             self.meta.encoding, self.meta.bom = "utf-8", False
             data = encode(text, self.meta)
         self._saving = True
         self.save_btn.setEnabled(False)
-        self.status.setText("Checking for changes on the server …" if not self.session.is_local else "Saving …")
+        self.status.setText(tr('Checking for changes on the server …') if not self.session.is_local else tr('Saving …'))
 
         def check(b):
             st = b.stat(self.path)
@@ -800,12 +799,12 @@ class EditorTab(QWidget):
         changed, theirs = result
         if changed:
             theirs_text = decode(theirs)[0] if theirs is not None else ""
-            box = QMessageBox(QMessageBox.Warning, "Changed on the server",
-                              f"<b>{self.name}</b> was changed by someone else since you opened it.",
+            box = QMessageBox(QMessageBox.Warning, tr('Changed on the server'),
+                              tr('<b>{0}</b> was changed by someone else since you opened it.', self.name),
                               parent=self)
-            overwrite = box.addButton("Overwrite", QMessageBox.DestructiveRole)
-            diff = box.addButton("Show differences", QMessageBox.ActionRole)
-            box.addButton("Cancel", QMessageBox.RejectRole)
+            overwrite = box.addButton(tr('Overwrite'), QMessageBox.DestructiveRole)
+            diff = box.addButton(tr('Show differences'), QMessageBox.ActionRole)
+            box.addButton(tr('Cancel'), QMessageBox.RejectRole)
             while True:
                 box.exec()
                 if box.clickedButton() is diff:
@@ -821,7 +820,7 @@ class EditorTab(QWidget):
         def write(b):
             b.write_bytes(self.path, data)
             return b.stat(self.path)
-        self.status.setText("Saving …")
+        self.status.setText(tr('Saving …'))
         self.session.run(write, lambda st: self._saved(st, text, data), self._save_failed)
 
     def _saved(self, st, text: str, data: bytes) -> None:
@@ -833,20 +832,20 @@ class EditorTab(QWidget):
         self.base_text = text
         self.ed.document().setModified(False)
         self._update_status()
-        where = "" if self.session.is_local else f" to {self.session.label}"
-        self.message.emit(f"Saved {self.name}{where}", False)
+        where = "" if self.session.is_local else tr(' to {0}', self.session.label)
+        self.message.emit(tr('Saved {0}{1}', self.name, where), False)
         self.saved.emit(self.path)
 
     def _save_failed(self, msg: str) -> None:
         self._saving = False
         self.save_btn.setEnabled(self.dirty)
-        self.status.setText(f"Save failed: {msg}")
-        self.message.emit(f"Could not save {self.name}: {msg}", True)
+        self.status.setText(tr('Save failed: {0}', msg))
+        self.message.emit(tr('Could not save {0}: {1}', self.name, msg), True)
 
     # ------------------------------------------------------------ misc
     def goto_line(self) -> None:
         from PySide6.QtWidgets import QInputDialog
-        n, ok = QInputDialog.getInt(self, "Go to line", "Line:", self.ed.textCursor().blockNumber() + 1,
+        n, ok = QInputDialog.getInt(self, tr('Go to line'), tr('Line:'), self.ed.textCursor().blockNumber() + 1,
                                     1, self.ed.blockCount())
         if ok:
             c = QTextCursor(self.ed.document().findBlockByNumber(n - 1))
@@ -864,6 +863,5 @@ class EditorTab(QWidget):
         m = self.meta
         enc = m.encoding.upper() + (" BOM" if m.bom else "")
         eol = EOL_NAMES.get(m.eol, "LF") + (" (mixed)" if m.mixed_eol else "")
-        ro = " · read-only" if self.ed.isReadOnly() else ""
-        self.status.setText(f"Ln {c.blockNumber() + 1}, Col {c.positionInBlock() + 1} · {enc} · {eol} · "
-                            f"{self.lexer_name}{ro}")
+        ro = tr(' · read-only') if self.ed.isReadOnly() else ""
+        self.status.setText(tr('Ln {0}, Col {1} · {2} · {3} · {4}{5}', c.blockNumber() + 1, c.positionInBlock() + 1, enc, eol, self.lexer_name, ro))
