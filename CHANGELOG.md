@@ -114,3 +114,4 @@ When the connection is lost the queue waits for the server (1 hour by default, `
 Large queues are much faster (20,000 small files over SFTP: 3.4x in the benchmark). Fixed: uploading over a symlink on SFTP replaced the link instead of writing through it.
 Symbolic links can be followed, skipped or recreated (transfers, sync profiles, `--links`); a folder link that loops no longer uploads forever.
 Copying within one server is done by the server (SFTP/SCP, S3, WebDAV, Google Drive, Dropbox, OneDrive); new *Duplicate* in the right-click menu. S3 renames of files over 5 GB work now.
+Server-to-server copies no longer need a temporary file for most targets, respect both sites' speed limits, are verified when checksums are on, and never leave a half file under the final name.

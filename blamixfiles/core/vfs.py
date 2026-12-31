@@ -57,6 +57,8 @@ class Capabilities:
     partial_uploads: bool = False  # a broken upload leaves half a file, so upload to a part name first
     copy: bool = False             # the server can copy a file itself (copy())
     copy_overwrites: bool = False  # ...and may safely copy straight over an existing file
+    # extra["stream_upload"]: upload() only reads the data front to back, so a server-to-server copy
+    # can feed it straight from the download. Without it (size or seek needed) a temp file is used.
     extra: dict = field(default_factory=dict)
 
 
@@ -67,6 +69,7 @@ class Backend:
     name = "backend"
     is_local = False
     read_ahead = True        # SFTP: request the whole file in parallel (off when speed-limited)
+    bounded_reads = False    # ...but only a window at a time (the data is read slower than it arrives)
 
     # ---- lifecycle
     def connect(self) -> None:

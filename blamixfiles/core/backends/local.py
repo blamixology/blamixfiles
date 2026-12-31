@@ -27,7 +27,7 @@ def _drives() -> list[Entry]:
 class LocalBackend(Backend):
     name = "local"
     is_local = True
-    caps = Capabilities(copy=True, resume=True, rename=True, chmod=not IS_WIN, set_mtime=True,
+    caps = Capabilities(extra={"stream_upload": True}, copy=True, resume=True, rename=True, chmod=not IS_WIN, set_mtime=True,
                         symlinks=True, atomic_replace=True, partial_uploads=True)
 
     def home(self) -> str:

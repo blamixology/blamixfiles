@@ -107,7 +107,9 @@ else changed the file meanwhile. On 2FA SSH servers you enter the code once; tra
   complete (SFTP, SCP, FTP/FTPS, SMB and downloads), and resuming starts over if the source changed meanwhile
 - **Rides out outages:** if the server can't be reached, the queue waits and tries again (up to an hour;
   speed menu → *Wait for a lost connection*, or `--wait-online 30m` on the command line)
-- **Server to server:** right-click → *Copy to another server…* (or to another folder on the same one)
+- **Server to server:** right-click → *Copy to another server…* (or to another folder on the same one);
+  streamed through memory to SFTP, FTP, SMB and Dropbox targets (the others use a temporary file), with each
+  site's speed limits and the checksum check
 - **Speed limits** for all transfers and per server, and a plain-text **transfer log**
   (View → Transfer log…, `blamixfiles log`)
 - **Copies within one server are made by the server** (SFTP/SCP with a shell, S3, WebDAV, Google Drive, Dropbox,

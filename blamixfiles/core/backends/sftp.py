@@ -11,11 +11,12 @@ from .. import ssh
 from ..vfs import Backend, BackendError, Capabilities, CopyUnsupported, Entry, ProgressFn
 
 BLOCK = 64 * 1024
+WINDOW = 64 * BLOCK          # requested at once when memory has to stay bounded
 
 
 class SFTPBackend(Backend):
     name = "sftp"
-    caps = Capabilities(copy=True, resume=True, rename=True, chmod=True, set_mtime=True,
+    caps = Capabilities(extra={"stream_upload": True}, copy=True, resume=True, rename=True, chmod=True, set_mtime=True,
                         symlinks=True, atomic_replace=True, partial_uploads=True)
 
     def __init__(self, site, interactive=None):
@@ -183,7 +184,17 @@ class SFTPBackend(Backend):
             size = f.stat().st_size or 0
             if offset:
                 f.seek(offset)
-            if self.read_ahead:
+            if self.read_ahead and self.bounded_reads:
+                pos = offset
+                while pos < size:                    # parallel requests, one window after another
+                    end = min(size, pos + WINDOW)
+                    for chunk in f.readv([(o, min(BLOCK, end - o)) for o in range(pos, end, BLOCK)]):
+                        fp.write(chunk)
+                        if progress:
+                            progress(len(chunk))
+                    pos = end
+                f.seek(max(offset, size))            # (anything appended since)
+            elif self.read_ahead:
                 f.prefetch(max(0, size - offset))   # parallel read requests
             while True:
                 chunk = f.read(BLOCK)

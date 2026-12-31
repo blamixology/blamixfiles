@@ -174,7 +174,7 @@ class FTPBackend(Backend):
         self.site = site
         self.ftp: ftplib.FTP | None = None
         self.features: set[str] = set()
-        self.caps = Capabilities(resume=True, rename=True, chmod=True, set_mtime=False,
+        self.caps = Capabilities(extra={"stream_upload": True}, resume=True, rename=True, chmod=True, set_mtime=False,
                                  symlinks=False, atomic_replace=False, partial_uploads=True)
         self._mlsd = True
         self.secure = site.protocol in ("ftps", "ftps-implicit")

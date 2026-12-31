@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import heapq
 import itertools
+import hashlib
 import os
 import shutil
 import stat as statmod
@@ -23,7 +24,9 @@ from typing import Callable
 
 from .errors import friendly, is_connection_error, is_unreachable
 from .links import FOLLOW, RECREATE, SKIP, loops, portable, stays_inside
+from .checksum import ALGOS
 from .partial import is_part, part_name
+from .pipe import Pipe
 from .ratelimit import TokenBucket
 from .vfs import Backend, BackendError, Cancelled, CopyUnsupported, Entry
 
@@ -63,6 +66,18 @@ def safe_local_name(name: str, windows: bool | None = None) -> str:
         if name.split(".")[0].upper() in _WIN_RESERVED:
             name = "_" + name
     return name
+
+
+class _Hashing:
+    """Passes writes on, hashing them on the way (for verifying a server-to-server copy)."""
+
+    def __init__(self, fp, hashes: dict):
+        self.fp, self.hashes = fp, hashes
+
+    def write(self, data) -> int:
+        for h in self.hashes.values():
+            h.update(data)
+        return self.fp.write(data)
 
 
 @dataclass
@@ -432,12 +447,12 @@ class TransferEngine:
         except Exception:
             pass
 
-    def _site_bucket(self, job: Job) -> TokenBucket | None:
+    def _site_bucket(self, site, kind: str) -> TokenBucket | None:
         """The site's own limit for this direction (None = the site has none)."""
-        kb = int(getattr(job.site, "limit_up_kb" if job.kind == "upload" else "limit_down_kb", 0) or 0)
+        kb = int(getattr(site, "limit_up_kb" if kind == "upload" else "limit_down_kb", 0) or 0)
         if kb <= 0:
             return None
-        key = (job.site.id, job.kind)
+        key = (site.id, kind)
         with self._cv:
             bucket = self._site_buckets.get(key)
             if bucket is None:
@@ -533,7 +548,7 @@ class TransferEngine:
                     if job.is_dir:
                         self._expand_relay(job, b, b2)
                     else:
-                        self._relay_file(job, b, b2)
+                        self._relay_file(job, b, b2, lambda: self._conn(job.dst_site, conns, "#dst"))
                 elif job.is_dir:
                     self._expand(job, b)
                 elif job.kind == "upload":
@@ -740,10 +755,10 @@ class TransferEngine:
         if children:
             self._add(children, after=job)
 
-    def _relay_file(self, job: Job, src: Backend, dst: Backend) -> None:
-        """Download into a temporary file, then upload it: every backend can read and write a real
-        file (some need its size or to seek in it), which a pipe between the two can't promise."""
-        import tempfile
+    def _relay_file(self, job: Job, src: Backend, dst: Backend, connect_dst) -> None:
+        """Server to server. Within one server, the server copies by itself where it can. Otherwise
+        the download feeds the upload through a pipe in memory, or through a temporary file for
+        targets that need to know the size or to seek (see Capabilities.extra)."""
         existing = dst.stat(job.dst)
         if self._decide(job, job.size, job.mtime, existing) is None:
             job.status = SKIPPED
@@ -754,22 +769,34 @@ class TransferEngine:
                 self._server_copy(job, src, existing)
                 return
             except CopyUnsupported:
+                try:
+                    dst = connect_dst()              # a second connection, to stream between the two
+                except Exception:  # noqa: BLE001 (the server may only allow one)
+                    pass
                 existing = dst.stat(job.dst)
-        half = {"phase": 0}
-        down_bucket, up_bucket = self.limits["download"], self.limits["upload"]
-
-        def progress(n: int) -> None:            # the bar covers both halves: down, then up
-            if job.cancel_flag:
-                raise Cancelled()
-            half["phase"] += n
-            job.done = min(job.size, half["phase"] // 2) if job.size else 0
-            (down_bucket if half["phase"] <= job.size else up_bucket).consume(n, lambda: job.cancel_flag)
-            self._emit(job)
-        src.read_ahead = down_bucket.rate == 0
-        with tempfile.TemporaryFile(prefix="blamixfiles-relay-") as tmp:
-            src.download(job.src, tmp, 0, progress)
-            tmp.seek(0)
-            dst.upload(tmp, job.dst, 0, progress)
+        if existing is not None and existing.is_dir:
+            raise BackendError("A folder with that name is in the way")
+        linked = existing is not None and existing.is_link
+        target = job.dst
+        if dst.caps.partial_uploads and dst.caps.rename and not linked:
+            target = dst.join(dst.parent(job.dst), part_name(dst.basename(job.dst), job.size, job.mtime))
+        hashes = {a: hashlib.new(a) for a in ALGOS} if self.verify else {}
+        try:
+            if src is not dst and dst.caps.extra.get("stream_upload"):
+                self._relay_stream(job, src, dst, target, hashes)
+            else:
+                self._relay_through_file(job, src, dst, target, hashes)
+            if hashes:
+                self._check_copy(job, dst, target, {a: h.hexdigest() for a, h in hashes.items()})
+            if target != job.dst:
+                self._put_in_place(dst, target, job.dst, existing)
+        except BaseException:
+            if target != job.dst:
+                try:
+                    dst.remove(target)
+                except Exception:  # noqa: BLE001
+                    pass
+            raise
         if self.preserve_mtime and dst.caps.set_mtime and job.mtime:
             try:
                 dst.set_mtime(job.dst, job.mtime)
@@ -777,6 +804,84 @@ class TransferEngine:
                 pass
         job.done = job.size
         job.status = DONE
+
+    def _relay_progress(self, job: Job, site, kind: str, done):
+        """Progress for one half of a relay: that direction's speed limits, overall and the site's."""
+        buckets = [b for b in (self.limits[kind], self._site_bucket(site, kind)) if b is not None]
+        moved = [0]
+
+        def cb(n: int) -> None:
+            if job.cancel_flag:
+                raise Cancelled()
+            if self._outages:
+                self._outages.pop(job.site.id, None)
+            moved[0] += n
+            for bucket in buckets:
+                bucket.consume(n, lambda: job.cancel_flag)
+            if done:
+                job.done = min(job.size, done(moved[0])) if job.size else 0
+                self._emit(job)
+        return cb
+
+    def _limited(self, job: Job) -> bool:
+        return bool(self.limits["download"].rate or self._site_bucket(job.site, "download"))
+
+    def _relay_stream(self, job: Job, src: Backend, dst: Backend, target: str, hashes: dict) -> None:
+        pipe = Pipe(lambda: job.cancel_flag)
+        sink = _Hashing(pipe, hashes)
+        down = self._relay_progress(job, job.site, "download", None)
+        up = self._relay_progress(job, job.dst_site, "upload", lambda n: n)
+        src.read_ahead, src.bounded_reads = not self._limited(job), True
+
+        def download() -> None:
+            try:
+                src.download(job.src, sink, 0, down)
+            except BaseException as e:  # noqa: BLE001 (handed to the upload side)
+                pipe.finish(e)
+            else:
+                pipe.finish()
+        reader = threading.Thread(target=download, name="relay-download", daemon=True)
+        reader.start()
+        try:
+            dst.upload(pipe, target, 0, up)
+        except BaseException as e:
+            pipe.close()
+            reader.join()
+            if pipe.error is not None:          # the download is what failed
+                raise pipe.error from None
+            raise e
+        finally:
+            pipe.close()
+            reader.join()
+            src.bounded_reads = False
+        if pipe.error is not None:
+            raise pipe.error
+
+    def _relay_through_file(self, job: Job, src: Backend, dst: Backend, target: str, hashes: dict) -> None:
+        import tempfile
+        half = job.size
+        down = self._relay_progress(job, job.site, "download", lambda n: n // 2)     # the bar covers both
+        up = self._relay_progress(job, job.dst_site, "upload", lambda n: (half + n) // 2)
+        src.read_ahead = not self._limited(job)
+        with tempfile.TemporaryFile(prefix="blamixfiles-relay-") as tmp:
+            src.download(job.src, _Hashing(tmp, hashes), 0, down)
+            tmp.seek(0)
+            dst.upload(tmp, target, 0, up)
+
+    def _check_copy(self, job: Job, b: Backend, path: str, digests: dict[str, str]) -> None:
+        """Compare what the target server says it holds with what was sent to it."""
+        job.error = "verifying…"
+        self._emit(job, force=True)
+        result = b.checksum(path, tuple(digests))
+        job.error = ""
+        if result is None:
+            job.verified = "unsupported"
+        elif digests.get(result[0]) == result[1].lower():
+            job.verified = result[0]
+        else:
+            job.verified = "mismatch"
+            raise BackendError(f"Checksum mismatch ({result[0]}): the copy differs from the original. "
+                               "Retry the transfer.")
 
     def _server_copy(self, job: Job, b: Backend, existing: Entry | None) -> None:
         """Copy within one server. Goes through a part name where a broken or refused copy
@@ -799,6 +904,12 @@ class TransferEngine:
         try:
             b.copy(job.src, target, tick)
             tick()
+            if self.verify:
+                original = b.checksum(job.src)
+                if original is None:
+                    job.verified = "unsupported"
+                else:
+                    self._check_copy(job, b, target, {original[0]: original[1].lower()})
             if via_part:
                 if existing is not None and not caps.atomic_replace:
                     b.remove(job.dst)
@@ -851,7 +962,7 @@ class TransferEngine:
 
     def _progress(self, job: Job):
         bucket = self.limits[job.kind]
-        site_bucket = self._site_bucket(job)
+        site_bucket = self._site_bucket(job.site, job.kind)
 
         def cb(n: int) -> None:
             if job.cancel_flag:

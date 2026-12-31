@@ -12,7 +12,7 @@ SINGLE_LIMIT = 16 * 1024 * 1024
 
 class DropboxBackend(CloudBackend):
     name = "dropbox"
-    caps = Capabilities(copy=True, resume=False, rename=True, chmod=False, set_mtime=False, symlinks=False,
+    caps = Capabilities(extra={"stream_upload": True}, copy=True, resume=False, rename=True, chmod=False, set_mtime=False, symlinks=False,
                         atomic_replace=False)
     api_env = "BLAMIXFILES_DROPBOX_API"
     api_default = "https://api.dropboxapi.com"
