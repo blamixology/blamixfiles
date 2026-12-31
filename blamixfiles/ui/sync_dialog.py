@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog, QHBo
                                QInputDialog, QLabel, QLineEdit, QMessageBox, QPushButton, QRadioButton,
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout)
 
+from ..core import filters as F
 from ..core import sync as S
 from ..core.links import MODES
 from ..core.syncstate import State
@@ -86,8 +87,13 @@ class SyncDialog(QDialog):
         ex = QHBoxLayout()
         ex.addWidget(QLabel("Skip"))
         self.excludes = QLineEdit(", ".join(opt.excludes))
-        self.excludes.setToolTip("Names or paths to leave out, comma separated. Wildcards work: *.log, cache/*")
+        self.excludes.setToolTip("What to leave out, comma separated, as in .gitignore: *.log, /build, "
+                                 "temp/, !keep.log")
         ex.addWidget(self.excludes, 1)
+        self.gitignore = QCheckBox("Use .gitignore")
+        self.gitignore.setToolTip("Also leave out what the .gitignore files in the folder on this computer list")
+        self.gitignore.setChecked(opt.gitignore)
+        ex.addWidget(self.gitignore)
         self.tolerance = opt.tolerance
         ex.addWidget(QLabel("Links"))
         self.links = QComboBox()
@@ -101,6 +107,24 @@ class SyncDialog(QDialog):
         ex.addWidget(self.compare_btn)
         lay.addLayout(ex)
 
+        limits = QHBoxLayout()
+        limits.addWidget(QLabel("Only files"))
+        self.limits: dict[str, QLineEdit] = {}
+        for key, label, hint, show in (("max_size", "up to", "any size", F.format_size),
+                                       ("min_size", "at least", "any size", F.format_size),
+                                       ("newer", "changed in the last", "7d, 12h", F.format_age),
+                                       ("older", "unchanged for", "30d, 2w", F.format_age)):
+            limits.addWidget(QLabel(label))
+            edit = QLineEdit(show(getattr(opt, key)))
+            edit.setPlaceholderText(hint)
+            edit.setMaximumWidth(90)
+            edit.setAccessibleName(f"Only files {label}")
+            edit.textEdited.connect(lambda *_: self._invalidate())
+            self.limits[key] = edit
+            limits.addWidget(edit)
+        limits.addStretch(1)
+        lay.addLayout(limits)
+
         self.dir_group.buttonToggled.connect(lambda *_: self._direction_changed())
         self._direction_changed()
         for w in (self.local_dir, self.remote_dir, self.excludes):
@@ -108,6 +132,7 @@ class SyncDialog(QDialog):
         self.mirror.toggled.connect(lambda *_: self._invalidate())
         self.compare_by.currentIndexChanged.connect(lambda *_: self._invalidate())
         self.links.currentIndexChanged.connect(lambda *_: self._invalidate())
+        self.gitignore.toggled.connect(lambda *_: self._invalidate())
 
         self.tree = QTreeWidget()
         self.tree.setObjectName("Files")
@@ -155,11 +180,14 @@ class SyncDialog(QDialog):
 
     # ------------------------------------------------------------ options
     def options(self) -> S.SyncOptions:
+        """Raises ValueError for a size or age that can't be read."""
+        limits = {key: (F.parse_size if "size" in key else F.parse_age)(edit.text())
+                  for key, edit in self.limits.items()}
         direction = self.dir_group.checkedButton().property("key")
         return S.SyncOptions(direction=direction, mirror=self.mirror.isChecked() and direction != "both",
                              compare=self.compare_by.currentData(), tolerance=self.tolerance,
                              excludes=[x.strip() for x in self.excludes.text().split(",") if x.strip()],
-                             links=self.links.currentData())
+                             links=self.links.currentData(), gitignore=self.gitignore.isChecked(), **limits)
 
     def _direction_changed(self) -> None:
         both = self.dir_group.checkedButton().property("key") == "both"
@@ -184,7 +212,11 @@ class SyncDialog(QDialog):
         if self._busy:
             self._cancel = True
             return
-        opt = self.options()
+        try:
+            opt = self.options()
+        except ValueError as e:
+            self.summary.setText(f"✖ {e}")
+            return
         local_root, remote_root = self.local_dir.text().strip(), self.remote_dir.text().strip()
         if not local_root or not remote_root:
             return
@@ -203,24 +235,27 @@ class SyncDialog(QDialog):
 
         # local and server are scanned at the same time
         local_result: dict = {}
+        rules = None
 
         def scan_local():
             try:
-                local_result["v"] = S.scan(LocalBackend(), local_root, opt.excludes, progress("here"), stop)
+                local_result["v"] = S.scan(LocalBackend(), local_root, rules, progress("here"), stop)
             except BaseException as e:  # noqa: BLE001
                 local_result["e"] = e
-        t = threading.Thread(target=scan_local, daemon=True)
-        t.start()
-
         def scan_remote(b):
-            remote = S.scan(b, remote_root, opt.excludes, progress("server"), stop)
+            nonlocal rules
+            progress("here")(".gitignore files" if opt.gitignore else ".")
+            rules = S.make_filter(opt, local_root)        # both scans must use the same rules
+            t = threading.Thread(target=scan_local, daemon=True)
+            t.start()
+            remote = S.scan(b, remote_root, rules, progress("server"), stop)
             t.join()
             if "e" in local_result:
                 raise local_result["e"]
             if opt.links == "recreate" and not b.caps.symlinks:
                 opt.links = "follow"              # this server has no links
             state = State(saved, self.site.id, local_root, remote_root) if saved else None
-            plan = S.compare(local_result["v"], remote, local_root, remote_root, opt, state)
+            plan = S.compare(local_result["v"], remote, local_root, remote_root, opt, state, rules)
             if plan.to_check:
                 S.resolve_checksums(plan, LocalBackend(), b, progress("both sides"), stop)
             return plan
@@ -381,8 +416,13 @@ class SyncDialog(QDialog):
         name = name.strip()
         if not (ok and name):
             return
+        try:
+            options = self.options()
+        except ValueError as e:
+            QMessageBox.warning(self, "Save profile", str(e))
+            return
         prof = S.SyncProfile(name, self.site.id, self.local_dir.text().strip(),
-                             self.remote_dir.text().strip(), self.options(),
+                             self.remote_dir.text().strip(), options,
                              after_command=self.after_command, webhook_url=self.webhook_url)
         self.win.store.save_profile(prof.to_dict())
         self.profile_name = name

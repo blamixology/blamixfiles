@@ -12,6 +12,7 @@
 - Server-to-server copies no longer need a temporary file for most targets, respect both sites' speed limits, are verified when checksums are on, and never leave a half file under the final name.
 - New per-site option for SFTP/SCP: send or fetch new folders of many small files as one tar stream. Fixed: SCP sites could get a cut-off folder listing or command output from OpenSSH servers.
 - Two-way sync profiles remember the last run: deletes now propagate (also in scheduled and `--yes` runs; they never did before), one-sided changes go the right way, and files changed on both sides can be kept as two copies (`--keep-both`)
+- Filters for sync and watch use `.gitignore` syntax, can read the folder's `.gitignore` files (`--gitignore`), and sync can be limited by size and age (`--max-size`, `--newer`). A trailing `/` now means folders only; mirror mode no longer deletes a folder that holds left-out files
 
 ## 1.2.0 - 2026-10-09
 

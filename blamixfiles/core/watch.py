@@ -14,11 +14,12 @@ Qt-free: the GUI and the CLI both use it.
 """
 from __future__ import annotations
 
-import fnmatch
 import os
 import threading
 import time
 from typing import Callable
+
+from .filters import Filter
 
 DEFAULT_IGNORE = (
     ".git", ".svn", ".hg", ".idea", ".vscode", "node_modules", "__pycache__", ".venv", "venv",
@@ -39,12 +40,14 @@ def parse_ignore(text: str) -> tuple[str, ...]:
 class FolderWatcher:
     def __init__(self, root: str, on_changes: Callable[[list[str]], None],
                  ignore: tuple[str, ...] = DEFAULT_IGNORE, interval: float = 1.0, settle: float = 1.5,
-                 on_error: Callable[[str], None] | None = None):
+                 on_error: Callable[[str], None] | None = None, gitignore: bool = False):
         """on_changes(relative_paths) is called from the watcher thread."""
         self.root = os.path.abspath(root)
         self.on_changes = on_changes
         self.on_error = on_error or (lambda msg: None)
         self.ignore = tuple(ignore)
+        self.gitignore = gitignore
+        self.rules = Filter(self.ignore)
         self.interval = interval
         self.settle = settle
         self._stop = threading.Event()
@@ -57,6 +60,8 @@ class FolderWatcher:
     def start(self) -> None:
         if not os.path.isdir(self.root):
             raise FileNotFoundError(2, "No such folder", self.root)
+        if self.gitignore:                           # read once, when watching starts: editing one
+            self.rules = Filter.load(self.root, self.ignore)     # must not upload what it just hid
         self.snapshot = self.scan()                  # what's there now is the baseline: not uploaded
         self._thread = threading.Thread(target=self._loop, name="folder-watch", daemon=True)
         self._thread.start()
@@ -71,8 +76,8 @@ class FolderWatcher:
         return self._thread is not None and self._thread.is_alive()
 
     # ------------------------------------------------------------ scanning
-    def ignored(self, name: str) -> bool:
-        return any(fnmatch.fnmatch(name, pat) for pat in self.ignore)
+    def ignored(self, rel: str, is_dir: bool = False) -> bool:
+        return self.rules.excludes(rel, is_dir)
 
     def scan(self) -> Snapshot:
         out: Snapshot = {}
@@ -85,11 +90,12 @@ class FolderWatcher:
                 continue
             with it:
                 for d in it:
-                    if self.ignored(d.name):
-                        continue
                     r = f"{rel}/{d.name}" if rel else d.name
                     try:
-                        if d.is_dir(follow_symlinks=False):
+                        folder = d.is_dir(follow_symlinks=False)
+                        if self.ignored(r, folder):
+                            continue
+                        if folder:
                             stack.append(r)
                         elif d.is_file():
                             st = d.stat()

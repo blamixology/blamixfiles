@@ -141,6 +141,10 @@ else changed the file meanwhile. On 2FA SSH servers you enter the code once; tra
 - **Watch a folder (Ctrl+Shift+W):** save a file locally and it's on the server a second later, with a live
   list of what went up; new folders are created, `.git`/`node_modules`/editor temp files are skipped,
   half-written files wait until they're complete, and local deletes are never pushed
+- **Filters:** the *Skip* box, `--exclude` and `--ignore` take `.gitignore` syntax (`!keep.log`, `/build`,
+  `temp/`, `**`), and *Use .gitignore* / `--gitignore` also applies the folder's own files to sync and watch.
+  Sync can be limited by size and age (`--max-size 100M`, `--newer 7d`). Mirror mode never removes a whole
+  folder that holds something left out
 
 ### Edit
 

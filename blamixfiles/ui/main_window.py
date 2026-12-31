@@ -9,7 +9,7 @@ import webbrowser
 
 from PySide6.QtCore import QByteArray, QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QActionGroup, QColor, QIcon, QKeySequence
-from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMainWindow, QMenu,
+from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMainWindow, QMenu,
                                QMessageBox, QPlainTextEdit, QPushButton, QSplitter, QTabBar, QTabWidget,
                                QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
@@ -190,6 +190,8 @@ class SiteTab(QWidget):
                           f"<p style='color:{C['muted']}'>Skipped: .git, node_modules, editor temp files…</p>",
                           QMessageBox.Yes | QMessageBox.Cancel, self)
         box.button(QMessageBox.Yes).setText("Start watching")
+        gitignore = QCheckBox("Also skip what the folder's .gitignore files list")
+        box.setCheckBox(gitignore)
         if box.exec() != QMessageBox.Yes:
             self.watch_btn.setChecked(False)
             return
@@ -200,7 +202,8 @@ class SiteTab(QWidget):
             jobs = W.queue_uploads(engine, site, local, remote, rels, join)
             if jobs:
                 on_ui(lambda: self._watch_update(len(jobs), rels, jobs))
-        self.watcher = W.FolderWatcher(local, changed, on_error=lambda m: self.log(f"watch: {m}", True))
+        self.watcher = W.FolderWatcher(local, changed, on_error=lambda m: self.log(f"watch: {m}", True),
+                                       gitignore=gitignore.isChecked())
         try:
             self.watcher.start()
         except OSError as e:

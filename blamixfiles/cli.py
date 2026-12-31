@@ -27,6 +27,7 @@ import paramiko
 
 from . import __version__, keychain
 from .core import engine as E
+from .core.filters import parse_age, parse_size
 from .core import ssh
 from .core.backends import open_backend
 from .core.backends.ftp import UntrustedCertificate
@@ -511,7 +512,7 @@ def cmd_watch(a) -> int:
                            limit_up=a.limit * 1024, log_path=transfer_log_path(),
                            wait_online=a.wait_online)
     w = W.FolderWatcher(local, lambda rels: W.queue_uploads(eng, site, local, path, rels, join),
-                        ignore=ignore, interval=a.interval,
+                        ignore=ignore, interval=a.interval, gitignore=a.gitignore,
                         on_error=lambda m: print(f"watch: {m}", file=sys.stderr))
     w.start()
     if not a.quiet:
@@ -612,6 +613,11 @@ def cmd_sync(a) -> int:
         opt.excludes = opt.excludes + a.exclude
     if a.links:
         opt.links = a.links
+    if a.gitignore:
+        opt.gitignore = True
+    for name in ("max_size", "min_size", "newer", "older"):
+        if getattr(a, name) is not None:
+            setattr(opt, name, getattr(a, name))
     if opt.direction == "both":
         opt.mirror = False
     if not os.path.isdir(local_root):
@@ -620,12 +626,13 @@ def cmd_sync(a) -> int:
     b = connect(site)
     try:
         remote_root = remote_root or b.home()
-        loc = S.scan(LocalBackend(), os.path.abspath(local_root), opt.excludes)
-        rem = S.scan(b, remote_root, opt.excludes)
+        rules = S.make_filter(opt, os.path.abspath(local_root))
+        loc = S.scan(LocalBackend(), os.path.abspath(local_root), rules)
+        rem = S.scan(b, remote_root, rules)
         if opt.links == "recreate" and not b.caps.symlinks:
             opt.links = "follow"              # this server has no links
         state = State(prof.name, site.id, local_root, remote_root) if prof else None
-        plan = S.compare(loc, rem, os.path.abspath(local_root), remote_root, opt, state)
+        plan = S.compare(loc, rem, os.path.abspath(local_root), remote_root, opt, state, rules)
         if plan.to_check:
             S.resolve_checksums(plan, LocalBackend(), b)
         if a.keep_both:
@@ -692,6 +699,15 @@ def _duration(text: str) -> float:
     if not 0 <= value < float("inf"):
         raise argparse.ArgumentTypeError(f"not a duration: {text!r}")
     return value
+
+
+def _rule(parser):
+    def parse(text: str):
+        try:
+            return parser(text)
+        except ValueError as e:
+            raise argparse.ArgumentTypeError(str(e)) from None
+    return parse
 
 
 def _wait_argument(p) -> None:
@@ -797,7 +813,14 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--direction", choices=["upload", "download", "both"])
     p.add_argument("--mirror", action="store_true", help="also delete what the source side doesn't have")
     p.add_argument("--size-only", action="store_true", help="compare sizes only, ignore timestamps")
-    p.add_argument("--exclude", action="append", metavar="PATTERN", help="skip matching names/paths")
+    p.add_argument("--exclude", action="append", metavar="PATTERN",
+                   help="skip what matches (.gitignore syntax; repeatable)")
+    p.add_argument("--gitignore", action="store_true",
+                   help="also skip what the local folder's .gitignore files list")
+    p.add_argument("--max-size", type=_rule(parse_size), metavar="SIZE", help="skip files bigger than this (100M)")
+    p.add_argument("--min-size", type=_rule(parse_size), metavar="SIZE", help="skip files smaller than this")
+    p.add_argument("--newer", type=_rule(parse_age), metavar="AGE", help="only files changed within this (7d, 12h)")
+    p.add_argument("--older", type=_rule(parse_age), metavar="AGE", help="only files not changed for this long")
     p.add_argument("--dry-run", action="store_true", help="show the plan, change nothing")
     p.add_argument("--yes", action="store_true", help="allow deletes without asking")
     p.add_argument("--keep-both", action="store_true",
@@ -815,7 +838,9 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("local", help="local folder to watch")
     p.add_argument("remote", help="<site>:/path or a URL")
     p.add_argument("--ignore", action="append", metavar="PATTERN",
-                   help="also skip names matching this (repeatable; .git, node_modules, … are skipped already)")
+                   help="also skip what matches this (.gitignore syntax; repeatable; .git, node_modules, … "
+                        "are skipped already)")
+    p.add_argument("--gitignore", action="store_true", help="also skip what the folder's .gitignore files list")
     p.add_argument("--interval", type=float, default=1.0, metavar="SECONDS", help="how often to look (default 1)")
     p.add_argument("--limit", type=int, default=0, metavar="KB/s")
     p.add_argument("--yes", action="store_true", help="don't ask for production sites")

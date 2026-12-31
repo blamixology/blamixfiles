@@ -15,14 +15,15 @@ Safety rules:
 from __future__ import annotations
 
 import datetime
-import fnmatch
 import os
 import posixpath
+import time
 from dataclasses import asdict, dataclass, field
 from typing import Callable
 
 from .engine import DONE, Job, TransferEngine
 from .errors import friendly
+from .filters import Filter
 from .links import FOLLOW, RECREATE, SKIP, loops, portable
 from .partial import is_part
 from .syncstate import State
@@ -49,6 +50,11 @@ class SyncOptions:
     tolerance: float = 2.0           # seconds of timestamp difference still counted as "same"
     excludes: list[str] = field(default_factory=lambda: list(DEFAULT_EXCLUDES))
     links: str = FOLLOW              # symbolic links: follow | skip | recreate
+    gitignore: bool = False          # also leave out what the local folder's .gitignore files say
+    max_size: int = 0                # bytes; 0 = any
+    min_size: int = 0
+    newer: float = 0                 # only files changed within this many seconds; 0 = any
+    older: float = 0                 # only files not changed for this many seconds
 
     @classmethod
     def from_dict(cls, d: dict) -> "SyncOptions":
@@ -92,6 +98,7 @@ class Plan:
     scanned_local: int = 0
     scanned_remote: int = 0
     note: str = ""
+    filtered: set = field(default_factory=set)       # files left out by size or age
     state: State | None = None       # set for a saved profile
     local_seen: dict[str, Entry] = field(default_factory=dict)
     remote_seen: dict[str, Entry] = field(default_factory=dict)
@@ -120,30 +127,48 @@ class Plan:
         text = (", ".join(parts) or "Nothing to do") + f"; {self.unchanged} unchanged"
         if self.unverifiable:
             text += f" ({self.unverifiable} compared by size only: the server can't compute checksums)"
+        if self.filtered:
+            text += f"; {len(self.filtered)} left out by size or age"
         return text + (f". {self.note}" if self.note else "")
 
 
 # ------------------------------------------------------------------ scanning
-def excluded(rel: str, name: str, patterns: list[str]) -> bool:
+def excluded(rel: str, name: str, rules: list[str] | Filter, is_dir: bool = False) -> bool:
+    """Is `rel` left out (see filters.py)?"""
     if is_part(name):                  # unfinished transfers are never synced (or deleted by one)
         return True
-    for p in patterns:
-        p = p.strip().rstrip("/")
-        if not p:
-            continue
-        if fnmatch.fnmatch(name, p) or fnmatch.fnmatch(rel, p) or fnmatch.fnmatch(rel, p + "/*"):
-            return True
-    return False
+    return (rules if isinstance(rules, Filter) else Filter(rules)).excludes(rel, is_dir)
+
+
+def make_filter(opt: SyncOptions, local_root: str) -> Filter:
+    """The options' patterns, with the local folder's .gitignore files if asked for."""
+    return Filter.load(local_root, opt.excludes) if opt.gitignore else Filter(opt.excludes)
+
+
+def _outside_limits(lo: Entry | None, re_: Entry | None, opt: SyncOptions, now: float) -> bool:
+    """Size and age rules, judged over both sides so a file is in or out as a whole."""
+    sides = [e for e in (lo, re_) if e is not None]
+    if any(e.is_dir for e in sides):
+        return False
+    if opt.max_size and any(e.size > opt.max_size for e in sides):
+        return True
+    if opt.min_size and all(e.size < opt.min_size for e in sides):
+        return True
+    changed = max(e.mtime for e in sides)
+    if changed <= 0:                                  # the server gives no time: age can't say
+        return False
+    return bool((opt.newer and changed < now - opt.newer) or (opt.older and changed > now - opt.older))
 
 
 ProgressFn = Callable[[str], None]     # "scanning <folder>" messages; may raise Cancelled
 
 
-def scan(b: Backend, root: str, excludes: list[str], progress: ProgressFn | None = None,
+def scan(b: Backend, root: str, excludes: list[str] | Filter, progress: ProgressFn | None = None,
          should_stop: Callable[[], bool] = lambda: False) -> dict[str, Entry]:
     """rel path -> Entry for everything under root (folders included). Symlinked
     folders are listed as entries but not followed (no loops)."""
     out: dict[str, Entry] = {}
+    rules = excludes if isinstance(excludes, Filter) else Filter(excludes)
     stack = [("", root)]
     while stack:
         if should_stop():
@@ -153,7 +178,8 @@ def scan(b: Backend, root: str, excludes: list[str], progress: ProgressFn | None
             progress(rel_dir or ".")
         for e in b.list(path):
             rel = f"{rel_dir}/{e.name}" if rel_dir else e.name
-            if excluded(rel, e.name, excludes):
+            if excluded(rel, e.name, rules, e.is_dir):
+                rules.left_out.add(rel)
                 continue
             out[rel] = e
             if e.is_dir and not e.is_link and not (b.is_local and loops(e.path)):
@@ -199,7 +225,7 @@ def _with_history(rel: str, lo: Entry, re_: Entry, rec: dict | None, opt: SyncOp
 
 
 def compare(local: dict[str, Entry], remote: dict[str, Entry], local_root: str, remote_root: str,
-            opt: SyncOptions, state: State | None = None) -> Plan:
+            opt: SyncOptions, state: State | None = None, rules: Filter | None = None) -> Plan:
     """Rules for a file on both sides (tol = opt.tolerance):
     - size differs -> copy from the source side (two-way: from the newer side)
     - same size, source newer by more than tol -> copy (mtime mode only)
@@ -208,9 +234,21 @@ def compare(local: dict[str, Entry], remote: dict[str, Entry], local_root: str, 
 
     With the history of a two-way profile (`state`), a file changed on one side goes to the
     other, and one deleted on one side is deleted on the other if it hasn't changed since.
+    `rules` is the filter the scans used: mirror mode then doesn't delete a folder as a whole
+    if something in it was left out (by a pattern, or by size or age).
     """
+    now = time.time()
+    filtered = {r for r in set(local) | set(remote)
+                if _outside_limits(local.get(r), remote.get(r), opt, now)}
+    if filtered:
+        local = {r: e for r, e in local.items() if r not in filtered}
+        remote = {r: e for r, e in remote.items() if r not in filtered}
+    holding = set()                              # folders with left-out content
+    for r in filtered | (rules.left_out if rules else set()):
+        parts = r.split("/")
+        holding.update("/".join(parts[:i]) for i in range(1, len(parts)))
     plan = Plan(local_root, remote_root, opt, scanned_local=len(local), scanned_remote=len(remote),
-                state=state, local_seen=local, remote_seen=remote)
+                state=state, local_seen=local, remote_seen=remote, filtered=filtered)
     history = plan.history
     deletes_allowed = True
     if history and not (local and remote):
@@ -299,17 +337,22 @@ def compare(local: dict[str, Entry], remote: dict[str, Entry], local_root: str, 
             if up:
                 acts.append(Action(MKDIR_REMOTE if lo.is_dir else UPLOAD, rel, lo.is_dir, lo, None,
                                    "only here"))
-            elif opt.mirror:
+            elif opt.mirror and rel not in holding:
                 acts.append(Action(DELETE_LOCAL, rel, lo.is_dir, lo, None, "not on the server"))
         else:
             if down:
                 acts.append(Action(MKDIR_LOCAL if re_.is_dir else DOWNLOAD, rel, re_.is_dir, None, re_,
                                    "only on the server"))
-            elif opt.mirror:
+            elif opt.mirror and rel not in holding:
                 acts.append(Action(DELETE_REMOTE, rel, re_.is_dir, None, re_, "not here"))
     if gone_dirs:
         _settle_folders(gone_dirs, acts, local, remote)
         acts.sort(key=lambda a: (a.rel.count("/"), a.rel.lower()))
+    if opt.mirror and opt.direction != "both":
+        source, target = (local, remote) if opt.direction == UPLOAD else (remote, local)
+        kept = sum(1 for r in holding if r in target and r not in source and target[r].is_dir)
+        if kept:
+            plan.note = f"{kept} folder(s) stay: they hold files that are left out"
     plan.actions = acts if opt.direction == "both" else _collapse_deletes(acts)
     return plan
 
@@ -517,7 +560,7 @@ def remember(plan: Plan, jobs: list[Job], site, connector: Callable[[object], Ba
         return
     lo_seen, re_seen = plan.local_seen, plan.remote_seen
     old = state.items or {}
-    items = {r: v for r, v in old.items() if r in lo_seen or r in re_seen}
+    items = {r: v for r, v in old.items() if r in lo_seen or r in re_seen or r in plan.filtered}
 
     def snap(e: Entry) -> list:
         return [e.size, e.mtime, e.is_link]

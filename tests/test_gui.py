@@ -866,3 +866,19 @@ def test_two_way_profile_remembers(app, window, tmp_path, monkeypatch):
         assert wait(app, lambda: len(list(local.iterdir())) == 3 and
                     sorted(p.name for p in local.iterdir()) == sorted(p.name for p in (root / "www").iterdir()))
         assert (local / "both.txt").read_text() == "edited on the server"
+
+        # .gitignore and the size rule reach the scan; a size that can't be read is reported
+        (local / ".gitignore").write_text("*.log\n")
+        (local / "noisy.log").write_text("x")
+        (local / "big.bin").write_text("x" * 3000)
+        dlg = compare()
+        dlg.gitignore.setChecked(True)
+        dlg.limits["max_size"].setText("2K")
+        dlg._invalidate()
+        dlg.run_compare()
+        assert wait(app, lambda: dlg.plan is not None), dlg.summary.text()
+        assert {a.rel for a in dlg.plan.actions} == {".gitignore"} and dlg.plan.filtered == {"big.bin"}
+        dlg.limits["max_size"].setText("lots")
+        dlg._invalidate()
+        dlg.run_compare()
+        assert dlg.plan is None and "not a size" in dlg.summary.text()
