@@ -9,7 +9,6 @@ from __future__ import annotations
 import hashlib
 import os
 import re
-import socket
 import ssl
 import xml.etree.ElementTree as ET
 from email.utils import parsedate_to_datetime
@@ -18,6 +17,7 @@ from urllib.parse import quote, unquote, urlsplit
 
 import httpx
 
+from .. import proxy
 from ..vfs import Backend, BackendError, Capabilities, CopyUnsupported, Entry, ProgressFn
 from .ftp import CertificateChanged, UntrustedCertificate
 
@@ -31,11 +31,12 @@ PROPFIND_BODY = (b'<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DA
                  b"<d:resourcetype/><d:getcontentlength/><d:getlastmodified/></d:prop></d:propfind>")
 
 
-def _fingerprint(host: str, port: int) -> str:
+def _fingerprint(site) -> str:
+    host, port = site.host, site.effective_port
     ctx = ssl.create_default_context()
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
-    with socket.create_connection((host, port), timeout=15) as s, ctx.wrap_socket(s, server_hostname=host) as t:
+    with proxy.connect(site, host, port, timeout=15) as s, ctx.wrap_socket(s, server_hostname=host) as t:
         der = t.getpeercert(binary_form=True) or b""
     fp = hashlib.sha256(der).hexdigest().upper()
     return ":".join(fp[i:i + 2] for i in range(0, len(fp), 2))
@@ -59,7 +60,7 @@ class WebDAVBackend(Backend):
         verify: bool | ssl.SSLContext = True
         if self.secure:
             if site.tls_pinned:
-                fp = _fingerprint(site.host, site.effective_port)
+                fp = _fingerprint(site)
                 if fp != site.tls_pinned:
                     raise CertificateChanged(
                         "The server's TLS certificate changed since you trusted it "
@@ -69,7 +70,8 @@ class WebDAVBackend(Backend):
                 verify = False
         auth = (site.username, site.password) if site.username and site.auth != "anonymous" else None
         self.http = httpx.Client(auth=auth, verify=verify, timeout=httpx.Timeout(30, connect=15),
-                                 follow_redirects=False, headers={"User-Agent": "BlamixFiles"})
+                                 follow_redirects=False, headers={"User-Agent": "BlamixFiles"},
+                                 proxy=proxy.http_url(site, site.host))
         try:
             r = self._req("PROPFIND", site.remote_dir or "/", headers={"Depth": "0"},
                           content=PROPFIND_BODY, ok=(207, 200, 404))
@@ -77,7 +79,7 @@ class WebDAVBackend(Backend):
             self.close()
             if self.secure and "CERTIFICATE_VERIFY_FAILED" in str(e):
                 reason = str(e).split("certificate verify failed:", 1)[-1].split("(_ssl")[0].strip()
-                raise UntrustedCertificate(_fingerprint(site.host, site.effective_port), site.host,
+                raise UntrustedCertificate(_fingerprint(site), site.host,
                                            reason or "certificate verify failed") from None
             raise
         if r.status_code == 404:

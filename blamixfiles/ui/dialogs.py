@@ -11,6 +11,8 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QForm
                                QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
                                QPushButton, QSpinBox, QVBoxLayout, QWidget)
 
+from ..core import proxy
+from ..core.vfs import BackendError
 from ..core.backends import DEFAULT_PORTS, PROTOCOLS
 from ..models import COLORS, Site
 from .theme import C, icon, style_window
@@ -419,6 +421,31 @@ class SiteDialog(_Base):
                                   other.id)
         self.jump.setCurrentIndex(max(0, self.jump.findData(s.jump_id)))
         self.jump.setToolTip("Reach this server through another SSH site (a bastion / ProxyJump).")
+        kind = s.proxy if s.proxy in ("", "system") else ("socks5" if s.proxy.startswith("socks") else "http")
+        self.proxy_kind = QComboBox()
+        for label, val in (("none", ""), ("this computer's setting", "system"), ("SOCKS5", "socks5"),
+                           ("HTTP (CONNECT)", "http")):
+            self.proxy_kind.addItem(label, val)
+        self.proxy_kind.setCurrentIndex(max(0, self.proxy_kind.findData(kind)))
+        self.proxy_kind.setAccessibleName("Proxy type")
+        self.proxy_address = QLineEdit("" if kind in ("", "system") else s.proxy.split("://", 1)[-1],
+                                       placeholderText="proxy.example.com:1080")
+        self.proxy_address.setAccessibleName("Proxy address")
+        self.proxy_row = QWidget()
+        row = QHBoxLayout(self.proxy_row)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(self.proxy_kind)
+        row.addWidget(self.proxy_address, 1)
+        self.proxy_login = QWidget()
+        row = QHBoxLayout(self.proxy_login)
+        row.setContentsMargins(0, 0, 0, 0)
+        self.proxy_user = QLineEdit(s.proxy_user, placeholderText="user (if the proxy asks)")
+        self.proxy_user.setAccessibleName("Proxy user name")
+        self.proxy_password = QLineEdit(s.proxy_password, echoMode=QLineEdit.Password, placeholderText="password")
+        self.proxy_password.setAccessibleName("Proxy password")
+        row.addWidget(self.proxy_user)
+        row.addWidget(self.proxy_password)
+        self.proxy_kind.currentIndexChanged.connect(lambda *_: self._proxy_changed())
         self.parallel = QSpinBox()
         self.parallel.setRange(1, 10)
         self.parallel.setValue(s.parallel)
@@ -461,6 +488,8 @@ class SiteDialog(_Base):
         form.addRow("Host", self.hp_widget)
         form.addRow("Region", self.region)
         form.addRow("Jump host", self.jump)
+        form.addRow("Proxy", self.proxy_row)
+        form.addRow("Proxy login", self.proxy_login)
         form.addRow("Username", self.user)
         form.addRow("App / client id", self.client_id)
         form.addRow("Client secret", self.client_secret)
@@ -542,6 +571,8 @@ class SiteDialog(_Base):
         self.form.setRowVisible(self.region, s3)
         self.form.setRowVisible(self.jump, ssh_ and self.jump.count() > 1)
         self.form.setRowVisible(self.tar, ssh_)
+        self.form.setRowVisible(self.proxy_row, not smb)
+        self._proxy_changed()
         for w in (self.client_id, self.signin_widget):
             self.form.setRowVisible(w, cloud)
         self.form.setRowVisible(self.client_secret, proto == "gdrive")
@@ -566,6 +597,11 @@ class SiteDialog(_Base):
         if smb:
             self.user.setPlaceholderText("user, DOMAIN\\user or user@domain")
         self._auth_changed()
+
+    def _proxy_changed(self) -> None:
+        kind = self.proxy_kind.currentData()
+        self.proxy_address.setVisible(kind not in ("", "system"))
+        self.form.setRowVisible(self.proxy_login, bool(kind) and self.proto.currentData() != "smb")
 
     def _auth_changed(self, *_a) -> None:
         a = self.auth.currentData()
@@ -599,9 +635,9 @@ class SiteDialog(_Base):
 
         def work() -> None:
             try:
-                token = oauth.authorize(proto, cid, secret)
+                token = oauth.authorize(proto, cid, secret, proxy_url=oauth.token_proxy(probe))
                 on_ui(lambda: self._signed_in(json.dumps(token), ""))
-            except oauth.OAuthError as e:
+            except (oauth.OAuthError, BackendError) as e:
                 on_ui(lambda m=str(e): self._signed_in("", m))
         threading.Thread(target=work, daemon=True, name="oauth").start()
 
@@ -646,6 +682,12 @@ class SiteDialog(_Base):
         s.oauth_client_id = self.client_id.text().strip()
         s.oauth_client_secret = self.client_secret.text().strip()
         s.oauth_token = self.oauth_token
+        kind, address = self.proxy_kind.currentData(), self.proxy_address.text().strip()
+        if s.protocol == "smb" or (kind not in ("", "system") and not address):
+            kind = ""
+        s.proxy = kind if kind in ("", "system") else f"{kind}://{address.split('://', 1)[-1]}"
+        s.proxy_user = self.proxy_user.text().strip() if s.proxy else ""
+        s.proxy_password = self.proxy_password.text() if s.proxy else ""
         if s.is_cloud:
             s.auth = "oauth"
         s.notes = self.notes.toPlainText()
@@ -662,6 +704,13 @@ class SiteDialog(_Base):
         if not s.host and not s.is_cloud:
             self.test_msg.setText("Enter a host name.")
             return
+        kind = self.proxy_kind.currentData()
+        if kind in ("socks5", "http") and s.protocol != "smb":
+            try:                      # never save "a proxy" that would quietly connect directly
+                proxy.parse(s.proxy or "?")
+            except BackendError as e:
+                self.test_msg.setText(str(e) if s.proxy else "Enter the proxy's address, as host:port.")
+                return
         if s.is_cloud and not s.name:
             s.name = PROTOCOLS[s.protocol]
         self.site = s

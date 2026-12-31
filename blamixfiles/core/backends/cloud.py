@@ -8,8 +8,10 @@ import os
 import time
 
 import httpx
+from urllib.parse import urlsplit
 
 from ..oauth import OAuthError, TokenHolder
+from .. import proxy
 from ..vfs import Backend, BackendError
 
 CHUNK = 8 * 1024 * 1024
@@ -28,7 +30,8 @@ class CloudBackend(Backend):
     # ---- lifecycle
     def connect(self) -> None:
         self.http = httpx.Client(timeout=httpx.Timeout(60, connect=20), follow_redirects=True,
-                                 headers={"User-Agent": "BlamixFiles"})
+                                 headers={"User-Agent": "BlamixFiles"},
+                                 proxy=proxy.http_url(self.site, urlsplit(self.api).hostname or ""))
         try:
             self.tokens.access_token()
             self.check()

@@ -15,6 +15,7 @@
 - Filters for sync and watch use `.gitignore` syntax, can read the folder's `.gitignore` files (`--gitignore`), and sync can be limited by size and age (`--max-size`, `--newer`). A trailing `/` now means folders only; mirror mode no longer deletes a folder that holds left-out files
 - Sync can keep what it replaces or deletes in `.blamixfiles-backup` (`--backup`), and undo the last runs (*Sync → Undo last sync*, `sync --undo`)
 - Release deploy for SSH sites: releases folder, shared folders, atomic `current` switch, commands before and after, rollback (*Sync → Release deploy*, `blamixfiles deploy`)
+- SOCKS5 and HTTP proxy per site, or the system setting (all protocols except SMB)
 
 ## 1.2.0 - 2026-10-09
 

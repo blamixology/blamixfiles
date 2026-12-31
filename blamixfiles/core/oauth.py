@@ -77,6 +77,13 @@ def builtin_ids(provider: str) -> tuple[str, str]:
     return tuple(BUILTIN.get(provider, ("", "")))  # type: ignore[return-value]
 
 
+def token_proxy(site) -> str | None:
+    """The `proxy=` address for the sign-in server, if the site uses a proxy."""
+    from . import proxy
+    host = urllib.parse.urlsplit(PROVIDERS[site.protocol].endpoint("token")).hostname or ""
+    return proxy.http_url(site, host)
+
+
 def client_for(site) -> tuple[str, str]:
     p = PROVIDERS[site.protocol]
     b_id, b_secret = builtin_ids(p.key)
@@ -93,10 +100,10 @@ def client_for(site) -> tuple[str, str]:
     return cid, secret
 
 
-def _post_token(p: Provider, data: dict) -> dict:
+def _post_token(p: Provider, data: dict, via: str | None = None) -> dict:
     import httpx
     try:
-        r = httpx.post(p.endpoint("token"), data=data, timeout=30, headers={"Accept": "application/json"})
+        r = httpx.post(p.endpoint("token"), data=data, timeout=30, headers={"Accept": "application/json"}, proxy=via)
     except httpx.HTTPError as e:
         raise OAuthError(f"Could not reach {p.label}: {e}") from None
     try:
@@ -117,7 +124,7 @@ def _token_record(body: dict, old_refresh: str = "") -> dict:
 
 def authorize(provider: str, client_id: str, client_secret: str = "",
               open_browser: Callable[[str], object] | None = None, timeout: float = 300,
-              port: int = REDIRECT_PORT) -> dict:
+              port: int = REDIRECT_PORT, proxy_url: str | None = None) -> dict:
     """Run the browser sign-in; returns the token record. Blocks until the browser comes back (or timeout)."""
     p = PROVIDERS[provider]
     verifier = secrets.token_urlsafe(64)
@@ -173,10 +180,11 @@ def authorize(provider: str, client_id: str, client_secret: str = "",
             "client_id": client_id, "code_verifier": verifier}
     if client_secret:
         data["client_secret"] = client_secret
-    return _token_record(_post_token(p, data))
+    return _token_record(_post_token(p, data, proxy_url))
 
 
-def refresh(provider: str, client_id: str, client_secret: str, refresh_token: str) -> dict:
+def refresh(provider: str, client_id: str, client_secret: str, refresh_token: str,
+            proxy_url: str | None = None) -> dict:
     p = PROVIDERS[provider]
     if not refresh_token:
         raise OAuthError(f"Not signed in to {p.label}: edit the site and press Sign in")
@@ -185,7 +193,7 @@ def refresh(provider: str, client_id: str, client_secret: str, refresh_token: st
         data["client_secret"] = client_secret
     if p.scope:
         data["scope"] = p.scope
-    return _token_record(_post_token(p, data), refresh_token)
+    return _token_record(_post_token(p, data, proxy_url), refresh_token)
 
 
 class TokenHolder:
@@ -206,7 +214,8 @@ class TokenHolder:
                                  "press Sign in")
             if force_refresh or time.time() >= float(self.token.get("expires_at", 0)):
                 cid, secret = client_for(self.site)
-                self.token = refresh(self.site.protocol, cid, secret, self.token.get("refresh_token", ""))
+                self.token = refresh(self.site.protocol, cid, secret, self.token.get("refresh_token", ""),
+                                     token_proxy(self.site))
                 self.site.oauth_token = json.dumps(self.token)
                 if TOKEN_SAVER is not None and self.site.id:
                     with _save_lock:

@@ -45,6 +45,9 @@ class Site:
     tls_pinned: str = ""              # FTPS/WebDAVS: sha256 of a self-signed cert the user trusted
     s3_region: str = ""               # S3: region (empty = us-east-1 / provider default)
     jump_id: str = ""                 # SFTP/SCP: id of another saved site used as a jump host
+    proxy: str = ""                   # "" | "system" | socks5://host:port | http://host:port
+    proxy_user: str = ""
+    proxy_password: str = ""
     parallel: int = 3                 # simultaneous transfers for this site
     limit_up_kb: int = 0              # speed limit for this site in KB/s (0 = none), on top of the global one
     limit_down_kb: int = 0

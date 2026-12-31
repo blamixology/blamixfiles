@@ -21,6 +21,7 @@ import ssl
 import time
 from typing import BinaryIO
 
+from .. import proxy
 from ..vfs import Backend, BackendError, Capabilities, Entry, ProgressFn
 
 BLOCK = 64 * 1024
@@ -40,11 +41,53 @@ class CertificateChanged(Exception):
     pass
 
 
+def _data_connection(ftp: ftplib.FTP, cmd: str, rest=None):
+    """ftplib's passive data connection, or the same through `ftp.dial` (a proxy)."""
+    if getattr(ftp, "dial", None) is None:
+        return ftplib.FTP.ntransfercmd(ftp, cmd, rest)
+    # the address in the server's answer is its own idea of itself: use the name we connected to
+    conn = ftp.dial(ftp.host, ftplib.parse227(ftp.sendcmd("PASV"))[1], ftp.timeout)
+    try:
+        if rest is not None:
+            ftp.sendcmd(f"REST {rest}")
+        resp = ftp.sendcmd(cmd)
+        if resp[0] == "2":
+            resp = ftp.getresp()
+        if resp[0] != "1":
+            raise ftplib.error_reply(resp)
+    except BaseException:
+        conn.close()
+        raise
+    return conn, ftplib.parse150(resp) if resp[:3] == "150" else None
+
+
+class _Plain(ftplib.FTP):
+    dial = None        # (host, port, timeout) -> socket, when the site uses a proxy
+
+    def connect(self, host="", port=0, timeout=-999, source_address=None):
+        if self.dial is None:
+            return ftplib.FTP.connect(self, host, port, timeout, source_address)
+        self.host, self.port = host or self.host, port or self.port
+        if timeout != -999:
+            self.timeout = timeout
+        self.sock = self.dial(self.host, self.port, self.timeout)
+        self.af = socket.AF_INET                        # PASV, not EPSV
+        self.file = self.sock.makefile("r", encoding=self.encoding)
+        self.welcome = self.getresp()
+        return self.welcome
+
+    def ntransfercmd(self, cmd, rest=None):
+        return _data_connection(self, cmd, rest)
+
+
 class _TLS(ftplib.FTP_TLS):
     """FTP_TLS whose data connections resume the control connection's TLS session."""
 
+    dial = None
+    connect = _Plain.connect
+
     def ntransfercmd(self, cmd, rest=None):
-        conn, size = ftplib.FTP.ntransfercmd(self, cmd, rest)
+        conn, size = _data_connection(self, cmd, rest)
         if self._prot_p:
             conn = self.context.wrap_socket(conn, server_hostname=self.host,
                                             session=self.sock.session)
@@ -63,10 +106,13 @@ class _ImplicitTLS(_TLS):
             self.timeout = timeout
         if source_address is not None:
             self.source_address = source_address
-        sock = socket.create_connection((self.host, self.port), self.timeout,
-                                        source_address=self.source_address)
+        if self.dial is None:
+            sock = socket.create_connection((self.host, self.port), self.timeout,
+                                            source_address=self.source_address)
+        else:
+            sock = self.dial(self.host, self.port, self.timeout)
         self.sock = self.context.wrap_socket(sock, server_hostname=self.host)
-        self.af = self.sock.family
+        self.af = self.sock.family if self.dial is None else socket.AF_INET
         self.file = self.sock.makefile("r", encoding=self.encoding)
         self.welcome = self.getresp()
         return self.welcome
@@ -196,11 +242,14 @@ class FTPBackend(Backend):
         enc = site.ftp_encoding or "utf-8"
         port = site.effective_port
         if site.protocol == "ftp":
-            f = ftplib.FTP(encoding=enc)
+            f = _Plain(encoding=enc)
         elif site.protocol == "ftps":
             f = _TLS(context=self._context(verify), encoding=enc)
         else:
             f = _ImplicitTLS(context=self._context(verify), encoding=enc)
+        through = proxy.for_site(site, site.host)
+        if through:
+            f.dial = lambda host, port, timeout: proxy.open_socket(through, host, port, timeout)
         f.connect(site.host, port, timeout=20)
         if site.protocol == "ftps":
             f.auth()
@@ -240,7 +289,7 @@ class FTPBackend(Backend):
             f.login(user, pw or "")
             if self.secure:
                 f.prot_p()
-            f.set_pasv(site.ftp_passive)
+            f.set_pasv(site.ftp_passive or getattr(f, "dial", None) is not None)   # no way in for active
             try:
                 feat = f.sendcmd("FEAT")
                 self.features = {ln.strip().split(" ")[0].upper() for ln in feat.splitlines()[1:-1]}

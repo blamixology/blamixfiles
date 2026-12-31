@@ -942,3 +942,19 @@ def test_release_deploy_from_the_menu(app, window, tmp_path, monkeypatch):
         window.run_deploy(window.store.find_deploy("web"))
         assert wait(app, lambda: not window._deploying), "deploy did not finish"
         assert len(list((root / "app" / "releases").iterdir())) == 1 and (root / "app" / "shared" / "uploads").is_dir()
+
+
+def test_site_dialog_proxy_fields(app):
+    from blamixfiles.ui.dialogs import SiteDialog
+    dlg = SiteDialog(Site(protocol="sftp", host="h", proxy="socks5://p:1080", proxy_user="u", proxy_password="pw"),
+                     [])
+    s = dlg._collect()
+    assert (s.proxy, s.proxy_user, s.proxy_password) == ("socks5://p:1080", "u", "pw")
+    dlg.proxy_kind.setCurrentIndex(dlg.proxy_kind.findData("http"))
+    assert dlg._collect().proxy == "http://p:1080"
+    dlg.proxy_address.setText("")
+    dlg._save()
+    assert "proxy's address" in dlg.test_msg.text()      # not silently saved as a direct connection
+    dlg.proxy_kind.setCurrentIndex(0)
+    s = dlg._collect()
+    assert (s.proxy, s.proxy_user, s.proxy_password) == ("", "", "")

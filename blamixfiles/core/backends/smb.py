@@ -42,6 +42,8 @@ class SMBBackend(Backend):
                     port=s.effective_port, connection_cache=self._cache)
 
     def connect(self) -> None:
+        if getattr(self.site, "proxy", ""):              # never go around a proxy that was asked for
+            raise BackendError("SMB connections can't go through a proxy: remove it from this site")
         s = self.site
         if not s.host:
             raise BackendError("Enter the server's name or address")

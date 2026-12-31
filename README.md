@@ -80,6 +80,9 @@ else changed the file meanwhile. On 2FA SSH servers you enter the code once; tra
 - **Import** from FileZilla, WinSCP (WinSCP.ini or the registry, saved passwords included) and BlamixShell
 - **Terminals:** *Open SSH terminal here* opens a shell in the folder you're looking at; *Open in BlamixShell*
   hands the site to [BlamixShell](https://github.com/blamixology/blamixshell) 1.17+ (its saved server is reused)
+- **Proxies:** SOCKS5 or HTTP (CONNECT) per site, with a login kept in the vault, or this computer's proxy
+  setting; works for SSH, FTP/FTPS, WebDAV, S3 and the cloud drives. SMB can't use one. A site with a proxy
+  never connects around it
 - **Old FTP servers:** file times from servers that only speak `LIST` are corrected for the server's
   time zone (detected automatically, or set per site), so sync doesn't re-copy unchanged files
 

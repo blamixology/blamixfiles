@@ -12,6 +12,8 @@ from typing import Callable
 
 import paramiko
 
+from . import proxy
+
 from ..paths import known_hosts_path
 
 
@@ -302,6 +304,9 @@ def open_client(site, interactive: InteractiveHandler | None = None,
         jump = _resolve_site(jump_id)
         if jump is None:
             raise AuthConfigError("The jump host configured for this site no longer exists")
+        if getattr(site, "proxy", "") and not jump.proxy:       # the first hop is what goes out
+            jump = jump.copy()
+            jump.proxy, jump.proxy_user, jump.proxy_password = site.proxy, site.proxy_user, site.proxy_password
         log(f"via jump host {jump.label} …")
         jump_client = open_client(jump, interactive, log, _depth + 1)
         try:
@@ -311,6 +316,10 @@ def open_client(site, interactive: InteractiveHandler | None = None,
             jump_client.close()
             raise paramiko.SSHException(
                 f"The jump host couldn't reach {site.host}:{site.effective_port} ({e})") from None
+
+    elif proxy.for_site(site, site.host):
+        log(f"via proxy {proxy.for_site(site, site.host).address} …")
+        sock = proxy.connect(site, site.host, int(site.effective_port), timeout=15)
 
     client = _Client()
     client.interactive = interactive

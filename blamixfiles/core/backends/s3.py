@@ -14,7 +14,9 @@ import io
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import timezone
 from typing import BinaryIO
+from urllib.parse import urlsplit
 
+from .. import proxy
 from ..vfs import Backend, BackendError, Cancelled, Capabilities, Entry, ProgressFn
 
 BLOCK = 256 * 1024
@@ -55,6 +57,9 @@ class S3Backend(Backend):
         cfg = Config(retries={"max_attempts": 3, "mode": "standard"}, connect_timeout=15, read_timeout=60,
                      s3={"addressing_style": "virtual" if aws else "path"},
                      user_agent_extra="BlamixFiles")
+        through = proxy.http_url(site, urlsplit(endpoint).hostname or host)
+        if through:
+            cfg = cfg.merge(Config(proxies={"http": through, "https": through}))
         self.client = boto3.client(
             "s3", endpoint_url=None if host in ("s3.amazonaws.com", "") else endpoint,
             aws_access_key_id=site.username or None, aws_secret_access_key=site.password or None,

@@ -1,6 +1,7 @@
 """In-process test servers: SFTP (paramiko) and FTP/FTPS (pyftpdlib). No daemons needed."""
 from __future__ import annotations
 
+import base64
 import datetime
 import os
 import posixpath
@@ -12,6 +13,7 @@ import shlex
 import time
 import socket
 import threading
+import urllib.parse
 from pathlib import Path
 
 import paramiko
@@ -614,3 +616,123 @@ class S3TestServer:
 
     def __exit__(self, *exc):
         self.server.stop()
+
+
+# ------------------------------------------------------------------ SOCKS5 / HTTP proxy
+class ProxyTestServer:
+    """One port that speaks SOCKS5 and HTTP (CONNECT and plain forwarding). The name `hidden.test`
+    exists only here, so a client that reaches it can only have come through the proxy."""
+
+    __test__ = False
+    HIDDEN = "hidden.test"
+
+    def __init__(self, user: str = "", password: str = ""):
+        self.user, self.password = user, password
+        self.seen: list[tuple[str, int]] = []
+        self._sock = socket.create_server(("127.0.0.1", 0))
+        self.port = self._sock.getsockname()[1]
+
+    def __enter__(self):
+        threading.Thread(target=self._serve, daemon=True).start()
+        return self
+
+    def __exit__(self, *exc):
+        self._sock.close()
+
+    def _serve(self):
+        while True:
+            try:
+                conn, _ = self._sock.accept()
+            except OSError:
+                return
+            threading.Thread(target=self._handle, args=(conn,), daemon=True).start()
+
+    @staticmethod
+    def _tunnel(a, b):
+        def one(src, dst):
+            try:
+                while data := src.recv(65536):
+                    dst.sendall(data)
+            except OSError:
+                pass
+            try:
+                dst.shutdown(socket.SHUT_WR)
+            except OSError:
+                pass
+        other = threading.Thread(target=one, args=(a, b), daemon=True)
+        other.start()
+        one(b, a)
+        other.join(10)
+        a.close()
+        b.close()
+
+    def _open(self, host: str, port: int) -> socket.socket:
+        self.seen.append((host, port))
+        return socket.create_connection(("127.0.0.1" if host == self.HIDDEN else host, port), timeout=10)
+
+    @staticmethod
+    def _read(conn, n: int) -> bytes:
+        data = b""
+        while len(data) < n:
+            chunk = conn.recv(n - len(data))
+            if not chunk:
+                raise OSError("closed")
+            data += chunk
+        return data
+
+    def _handle(self, conn):
+        try:
+            first = self._read(conn, 1)
+            upstream = self._socks(conn) if first == b"\x05" else self._http(conn, first)
+            if upstream is not None:
+                self._tunnel(conn, upstream)
+        except OSError:
+            conn.close()
+
+    def _socks(self, conn):
+        methods = self._read(conn, self._read(conn, 1)[0])
+        want = 2 if self.user else 0
+        if want not in methods:
+            conn.sendall(b"\x05\xff")
+            return conn.close()
+        conn.sendall(bytes((5, want)))
+        if want:
+            user = self._read(conn, self._read(conn, 2)[1])
+            password = self._read(conn, self._read(conn, 1)[0])
+            ok = (user.decode(), password.decode()) == (self.user, self.password)
+            conn.sendall(bytes((1, 0 if ok else 1)))
+            if not ok:
+                return conn.close()
+        kind = self._read(conn, 4)[3]
+        host = (self._read(conn, self._read(conn, 1)[0]).decode() if kind == 3
+                else socket.inet_ntoa(self._read(conn, 4)))
+        port = int.from_bytes(self._read(conn, 2), "big")
+        try:
+            upstream = self._open(host, port)
+        except OSError:
+            conn.sendall(b"\x05\x04\x00\x01" + bytes(6))
+            return conn.close()
+        conn.sendall(b"\x05\x00\x00\x01" + bytes(6))
+        return upstream
+
+    def _http(self, conn, data: bytes):
+        while not data.endswith(b"\r\n\r\n"):
+            data += self._read(conn, 1)
+        request, *headers = data[:-4].decode("latin-1").split("\r\n")
+        method, target, version = request.split(" ", 2)
+        if self.user:
+            want = "Basic " + base64.b64encode(f"{self.user}:{self.password}".encode()).decode()
+            if not any(h.lower().startswith("proxy-authorization:") and h.split(":", 1)[1].strip() == want
+                       for h in headers):
+                conn.sendall(b"HTTP/1.1 407 Proxy Authentication Required\r\nContent-Length: 0\r\n\r\n")
+                return conn.close()
+        url = urllib.parse.urlsplit("//" + target if method == "CONNECT" else target)
+        upstream = self._open(url.hostname, url.port or 80)
+        if method == "CONNECT":
+            conn.sendall(b"HTTP/1.1 200 OK\r\n\r\n")
+        else:
+            path = (url.path or "/") + (f"?{url.query}" if url.query else "")
+            kept = [h for h in headers if not h.lower().startswith(("proxy-", "connection:"))]
+            upstream.sendall("\r\n".join([f"{method} {path} {version}", *kept, "Connection: close", "", ""])
+                             .encode("latin-1"))
+        return upstream
