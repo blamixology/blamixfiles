@@ -644,6 +644,27 @@ def test_site_dialog_cloud_and_smb_fields(app):
     dlg.close()
 
 
+def test_site_dialog_azure_and_google_storage_fields(app):
+    from blamixfiles.ui.dialogs import SiteDialog
+    dlg = SiteDialog(None, [], None)
+    dlg.show()
+
+    def label(w) -> str:
+        return dlg.form.labelForField(w).text()
+
+    def classes() -> list[str]:
+        return [dlg.storage.itemText(i) for i in range(dlg.storage.count())]
+    dlg.proto.setCurrentIndex(dlg.proto.findData("gcs"))
+    assert "NEARLINE" in classes() and dlg.form.isRowVisible(dlg.region)
+    dlg.proto.setCurrentIndex(dlg.proto.findData("azure"))
+    assert "Cool" in classes() and "NEARLINE" not in classes() and not dlg.form.isRowVisible(dlg.region)
+    assert (label(dlg.user), label(dlg.password)) == ("Account name", "Key or SAS token")
+    dlg.user.setText("acct")
+    dlg.storage.setCurrentText("Cool")
+    dlg._save()                                   # no endpoint needed: it follows from the account
+    assert dlg.result() and (dlg.site.protocol, dlg.site.host, dlg.site.s3_storage_class) == ("azure", "", "COOL")
+
+
 def test_markdown_files_show_text_side_by_side_or_preview(app, tmp_path):
     from blamixfiles.core.vfs import Entry
     from blamixfiles.ui.editor import EditorTab, is_markdown
@@ -910,13 +931,17 @@ def test_sync_backup_and_undo_from_the_menu(app, window, tmp_path, monkeypatch):
         dlg = SyncDialog(window, tab, profile, auto_compare=True)
         assert dlg.backup.isChecked()
         assert wait(app, lambda: dlg.plan is not None), dlg.summary.text()
+        def text():      # the file is briefly gone while the old one moves to the backup folder
+            page = root / "www" / "page.html"
+            return page.read_text() if page.exists() else None
+
         dlg.apply()
-        assert wait(app, lambda: (root / "www" / "page.html").read_text() == "the new page")
+        assert wait(app, lambda: text() == "the new page")
         from blamixfiles.core import rollback
         key = rollback.key_for(window.store.sites[site.id], str(local), "/www")
         assert wait(app, lambda: rollback.runs(key) and "sig" in rollback.runs(key)[-1]["ops"][0])
         window.undo_sync(window.store.find_profile("Deploy"))
-        assert wait(app, lambda: (root / "www" / "page.html").read_text() == "old" and not rollback.runs(key))
+        assert wait(app, lambda: text() == "old" and not rollback.runs(key))
 
 
 def test_release_deploy_from_the_menu(app, window, tmp_path, monkeypatch):

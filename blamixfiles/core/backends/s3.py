@@ -26,8 +26,6 @@ MAX_PARTS = 10_000
 PARALLEL = 4                        # parts in flight at once
 SHARE_DEFAULT = 24 * 3600           # how long a share link lasts unless asked otherwise
 SHARE_MAX = 7 * 24 * 3600           # the longest S3 will sign for
-STORAGE_CLASSES = ("STANDARD", "STANDARD_IA", "ONEZONE_IA", "INTELLIGENT_TIERING", "GLACIER_IR",
-                   "GLACIER", "DEEP_ARCHIVE", "REDUCED_REDUNDANCY")
 MB = 1024 * 1024
 
 COPY_LIMIT = 5 * 1024 ** 3      # largest object CopyObject takes
@@ -35,6 +33,8 @@ COPY_PART = 512 * 1024 ** 2
 
 class S3Backend(Backend):
     name = "s3"
+    default_host = ""
+    part_copy = True      # can copy ranges of an object (needed past COPY_LIMIT)
     caps = Capabilities(copy=True, copy_overwrites=True, resume=False, rename=True, chmod=False, set_mtime=False,
                         symlinks=False, atomic_replace=True, extra={"share": "required", "versions": True})
 
@@ -50,7 +50,7 @@ class S3Backend(Backend):
         except ImportError:
             raise BackendError("S3 support needs the boto3 package (pip install boto3)") from None
         site = self.site
-        host = site.host.strip()            # "s3.example.com", or "http://minio.lan:9000" for plain HTTP
+        host = site.host.strip() or self.default_host   # "s3.example.com", or "http://minio.lan:9000" for plain HTTP
         if "://" in host:
             endpoint, scheme = host.rstrip("/"), host.split("://", 1)[0]
         else:
@@ -60,7 +60,7 @@ class S3Backend(Backend):
         aws = host.endswith("amazonaws.com")
         cfg = Config(retries={"max_attempts": 3, "mode": "standard"}, connect_timeout=15, read_timeout=60,
                      s3={"addressing_style": "virtual" if aws else "path"},
-                     user_agent_extra="BlamixFiles")
+                     user_agent_extra="BlamixFiles", **self._config_extra())
         through = proxy.http_url(site, urlsplit(endpoint).hostname or host)
         if through:
             cfg = cfg.merge(Config(proxies={"http": through, "https": through}))
@@ -78,6 +78,10 @@ class S3Backend(Backend):
         except Exception as e:
             self.client = None
             raise self._error(e, site.remote_dir or "/") from None
+
+    def _config_extra(self) -> dict:
+        """More botocore settings, for providers that need them."""
+        return {}
 
     def close(self) -> None:
         self.client = None
@@ -260,7 +264,7 @@ class S3Backend(Backend):
         size = head.get("ContentLength", 0)
         # a copy starts as STANDARD unless told otherwise: keep the source's class
         keep = {"StorageClass": head["StorageClass"]} if head.get("StorageClass") else {}
-        if size <= COPY_LIMIT:
+        if not self.part_copy or size <= COPY_LIMIT:
             self._call(self.client.copy_object, src, Bucket=db, Key=dk, CopySource=source, **keep)
             return
         # CopyObject stops at 5 GB: copy bigger objects in ranges (the metadata doesn't come along by itself)

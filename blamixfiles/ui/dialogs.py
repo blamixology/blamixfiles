@@ -13,8 +13,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QForm
 
 from ..core import proxy
 from ..core.vfs import BackendError
-from ..core.backends import DEFAULT_PORTS, PROTOCOLS
-from ..core.backends.s3 import STORAGE_CLASSES
+from ..core.backends import DEFAULT_PORTS, OPTIONAL_HOST, PROTOCOLS, STORAGE_CLASSES
 from ..models import COLORS, Site
 from .theme import C, icon, style_window
 
@@ -207,7 +206,7 @@ def ask_password(parent, site: Site) -> str | None:
     dlg.setWindowTitle(f"Sign in to {site.label}")
     lay = QVBoxLayout(dlg)
     lay.setContentsMargins(24, 20, 24, 18)
-    lay.addWidget(QLabel(f"Password for <b>{site.username or 'anonymous'}</b> at {site.host}"))
+    lay.addWidget(QLabel(f"Password for <b>{site.username or 'anonymous'}</b> at {site.host or site.address}"))
     ed = QLineEdit(echoMode=QLineEdit.Password)
     lay.addWidget(ed)
     row = QHBoxLayout()
@@ -416,11 +415,9 @@ class SiteDialog(_Base):
         self.region = QLineEdit(s.s3_region, placeholderText="e.g. eu-central-1 (empty = provider default)")
         self.storage = QComboBox()
         self.storage.setEditable(True)
-        self.storage.addItems(["", *STORAGE_CLASSES])
-        self.storage.setCurrentText(s.s3_storage_class)
         self.storage.lineEdit().setPlaceholderText("provider default")
-        self.storage.setToolTip("What files you upload are stored as. Archive classes (GLACIER, DEEP_ARCHIVE)\n"
-                                "can't be downloaded again without restoring them first.")
+        self.storage.setToolTip("What files you upload are stored as. Files in an archive class (GLACIER, DEEP_ARCHIVE,\n"
+                                "Azure's Archive) can't be downloaded again without restoring them first.")
         self.jump = QComboBox()
         self.jump.addItem("none (connect directly)", "")
         for other in sorted(self.all_sites, key=lambda x: x.label.lower()):
@@ -554,7 +551,12 @@ class SiteDialog(_Base):
     def _proto_changed(self, *_a, keep_auth: str | None = None) -> None:
         proto = self.proto.currentData()
         ssh_ = proto in ("sftp", "scp")
-        s3 = proto == "s3"
+        s3 = proto in ("s3", "gcs")
+        azure = proto == "azure"
+        chosen = self.storage.currentText() if self.storage.count() else self.site.s3_storage_class
+        self.storage.clear()
+        self.storage.addItems(["", *STORAGE_CLASSES.get(proto, ())])
+        self.storage.setCurrentText(chosen)
         dav = proto in ("webdav", "webdavs")
         smb = proto == "smb"
         cloud = proto in ("gdrive", "dropbox", "onedrive")
@@ -564,8 +566,8 @@ class SiteDialog(_Base):
         if ssh_:
             opts = [("Password", "password"), ("Private key", "key"), ("SSH agent / default keys", "agent"),
                     ("Ask for the password each time", "ask")]
-        elif s3 or dav or smb:
-            opts = [("Keys / password" if s3 else "Password", "password"), ("Ask each time", "ask")]
+        elif s3 or azure or dav or smb:
+            opts = [("Keys / password" if s3 or azure else "Password", "password"), ("Ask each time", "ask")]
         elif cloud:
             opts = [("Sign in with the browser", "oauth")]
         else:
@@ -578,7 +580,7 @@ class SiteDialog(_Base):
         self.form.setRowVisible(self.passive, proto.startswith("ftp"))
         self.form.setRowVisible(self.tz, proto.startswith("ftp"))
         self.form.setRowVisible(self.region, s3)
-        self.form.setRowVisible(self.storage, s3)
+        self.form.setRowVisible(self.storage, s3 or azure)
         self.form.setRowVisible(self.jump, ssh_ and self.jump.count() > 1)
         self.form.setRowVisible(self.tar, ssh_)
         self.form.setRowVisible(self.proxy_row, not smb)
@@ -589,17 +591,21 @@ class SiteDialog(_Base):
         self.form.setRowVisible(self.hp_widget, not cloud)
         self.form.setRowVisible(self.auth, not cloud)
         self._signin_label()
-        self._label(self.hp_widget, "Endpoint" if s3 else "Host")
-        self._label(self.user, "Access key" if s3 else "Username")
-        self._label(self.password, "Secret key" if s3 else ("App password" if dav else "Password"))
-        self._label(self.remote_dir, "Bucket / folder" if s3 else ("WebDAV path" if dav else
-                    ("Share / folder" if smb else "Remote folder")))
+        self._label(self.hp_widget, "Endpoint" if s3 or azure else "Host")
+        self._label(self.user, "Account name" if azure else "Access key" if s3 else "Username")
+        self._label(self.password, "Key or SAS token" if azure else "Secret key" if s3 else
+                    ("App password" if dav else "Password"))
+        self._label(self.remote_dir, "Container / folder" if azure else "Bucket / folder" if s3 else
+                    ("WebDAV path" if dav else ("Share / folder" if smb else "Remote folder")))
         if cloud:
             self._label(self.user, "Label (optional)")
         self.host.setPlaceholderText(
+            "empty = ACCOUNT.blob.core.windows.net" if azure else
+            "empty = storage.googleapis.com" if proto == "gcs" else
             "s3.amazonaws.com, s3.eu-central-003.backblazeb2.com, http://minio.lan:9000 …" if s3 else
             "cloud.example.com" if dav else "nas.local, fileserver or 10.0.0.5" if smb else "example.com or 10.0.0.5")
         self.remote_dir.setPlaceholderText(
+            "my-container/backups (empty = list all containers)" if azure else
             "my-bucket/backups (empty = list all buckets)" if s3 else
             "Nextcloud: /remote.php/dav/files/USERNAME" if dav else
             "/Public or /Share/folder (the share is required)" if smb else
@@ -684,7 +690,7 @@ class SiteDialog(_Base):
         s.ftp_passive = self.passive.isChecked()
         s.ftp_tz = self._tz_value()
         s.s3_region = self.region.text().strip()
-        s.s3_storage_class = self.storage.currentText().strip().upper() if s.protocol == "s3" else ""
+        s.s3_storage_class = self.storage.currentText().strip().upper() if s.protocol in STORAGE_CLASSES else ""
         s.jump_id = (self.jump.currentData() or "") if s.is_ssh else ""
         s.parallel = self.parallel.value()
         s.limit_up_kb = self.limit_up.value()
@@ -712,7 +718,7 @@ class SiteDialog(_Base):
 
     def _save(self) -> None:
         s = self._collect()
-        if not s.host and not s.is_cloud:
+        if not s.host and not s.is_cloud and s.protocol not in OPTIONAL_HOST:
             self.test_msg.setText("Enter a host name.")
             return
         kind = self.proxy_kind.currentData()
@@ -729,7 +735,7 @@ class SiteDialog(_Base):
 
     def _test(self) -> None:
         s = self._collect()
-        if not s.host:
+        if not s.host and s.protocol not in OPTIONAL_HOST:
             self.test_msg.setText("Enter a host name.")
             return
         self.test_btn.setEnabled(False)

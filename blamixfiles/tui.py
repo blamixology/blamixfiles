@@ -28,7 +28,7 @@ from textual.widgets import Button, Checkbox, DataTable, Footer, Header, Input, 
 from . import keychain
 from .core import engine as E
 from .core import ssh
-from .core.backends import open_backend
+from .core.backends import OPTIONAL_HOST, open_backend
 from .core.backends.ftp import UntrustedCertificate
 from .core.backends.local import LocalBackend
 from .core.backends.scp import SCPBackend
@@ -217,7 +217,7 @@ class TextScreen(_Modal):
 
 SITE_PROTOCOLS = [("SFTP", "sftp"), ("SCP", "scp"), ("FTP", "ftp"), ("FTPS (explicit)", "ftps"),
                   ("FTPS (implicit)", "ftps-implicit"), ("WebDAV (HTTPS)", "webdavs"), ("WebDAV (HTTP)", "webdav"),
-                  ("S3", "s3")]
+                  ("S3", "s3"), ("Google Cloud Storage", "gcs"), ("Azure Blob", "azure")]
 
 
 class SiteScreen(_Modal):
@@ -276,7 +276,7 @@ class SiteScreen(_Modal):
         if port and not port.isdigit():
             self.query_one("#err", Label).update("The port must be a number.")
             return
-        if not s.host:
+        if not s.host and s.protocol not in OPTIONAL_HOST:
             self.query_one("#err", Label).update("Enter a host.")
             return
         s.port = int(port) if port else 0

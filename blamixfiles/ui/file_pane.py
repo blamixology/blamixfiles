@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDialog, QHBoxLa
                                QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox, QSplitter,
                                QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
+from ..core.backends import STORAGE_CLASSES
 from ..core.vfs import Cancelled, Entry
 from .bridge import on_ui
 from . import share as share_ui
@@ -315,7 +316,7 @@ class FilePane(QWidget):
             except Exception:
                 pass
         site = self.session.site
-        self.tree.headerItem().setText(3, "Storage class" if site is not None and site.protocol == "s3"
+        self.tree.headerItem().setText(3, "Storage class" if site is not None and site.protocol in STORAGE_CLASSES
                                        else COLS[3])
         self.tree.setSortingEnabled(False)
         self.tree.clear()

@@ -3,14 +3,20 @@ their OAuth token endpoints. Each keeps an in-memory file tree, checks the beare
 and can expire tokens to test the refresh path."""
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
 import itertools
 import json
 import re
 import threading
 import time
 import urllib.parse
+import xml.etree.ElementTree as ET
+from xml.sax.saxutils import escape
 
-from werkzeug.serving import make_server
+from werkzeug.http import http_date
+from werkzeug.serving import WSGIRequestHandler, make_server
 from werkzeug.wrappers import Request, Response
 
 
@@ -475,3 +481,233 @@ class FakeDrive(FakeCloud):
             n.data, n.mtime = up["data"], time.time()
             return self.ok(self.meta(n))
         return Response("no route " + p, 404)
+
+
+# ======================================================================= Azure Blob Storage
+class _KeepUnderscores(WSGIRequestHandler):
+    """Werkzeug's server drops headers with "_" in the name; Azure's metadata headers use them."""
+
+    def make_environ(self):
+        environ = super().make_environ()
+        environ["azure.underscored"] = {k.lower(): v for k, v in self.headers.items() if "_" in k}
+        return environ
+
+
+class FakeAzure:
+    """The Blob service REST API, path-style like the Azurite emulator. It checks every signature itself
+    (Shared Key and service SAS), written from Microsoft's description rather than sharing the client's code."""
+
+    ACCOUNT = "devacct"
+    KEY = base64.b64encode(b"not-a-real-key-just-for-tests-32").decode()
+    SAS = "sv=2021-08-06&sp=rwdlac&sig=fake%2Btoken%3D"
+
+    def __init__(self):
+        self.containers: dict[str, dict[str, dict]] = {}     # name -> blob name -> blob
+        self.old: dict[tuple[str, str], list[dict]] = {}     # previous versions
+        self.blocks: dict[tuple[str, str], dict[str, bytes]] = {}
+        self.versioning = False
+        self.calls: list[str] = []
+        self.block_puts: list[str] = []
+        self.fail_after_blocks = None
+        self.pending_copies = 0
+        self.page = 1000
+        self._ids = itertools.count(1)
+        self.lock = threading.RLock()
+        self.server = make_server("127.0.0.1", 0, self.app, threaded=True, request_handler=_KeepUnderscores)
+        self.port = self.server.server_port
+        self.endpoint = f"http://127.0.0.1:{self.port}/{self.ACCOUNT}"
+
+    def __enter__(self):
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        return self
+
+    def __exit__(self, *a):
+        self.server.shutdown()
+
+    # ---- authorization
+    def _sign(self, text: str) -> str:
+        return base64.b64encode(hmac.new(base64.b64decode(self.KEY), text.encode(), hashlib.sha256).digest()).decode()
+
+    def _authorized(self, req, environ) -> bool:
+        args = req.args
+        if "sig" in args:
+            if args["sig"] == "fake+token=":
+                return True
+            container, blob = (req.path.split("/", 3) + ["", ""])[2:4]
+            text = "\n".join([args.get("sp", ""), "", args.get("se", ""), f"/blob/{self.ACCOUNT}/{container}/{blob}",
+                              "", "", args.get("spr", ""), args.get("sv", ""), args.get("sr", ""),
+                              "", "", "", "", "", "", ""])
+            return (req.method == "GET" and args.get("sp") == "r" and args["sig"] == self._sign(text)
+                    and parse_iso(args["se"]) > time.time())
+        raw, _, query = environ["RAW_URI"].partition("?")
+        headers = {k.lower(): v for k, v in req.headers.items()}
+        headers.update(environ.get("azure.underscored", {}))
+        lines = [req.method]
+        for name in ("content-encoding", "content-language", "content-length", "content-md5", "content-type",
+                     "date", "if-modified-since", "if-match", "if-none-match", "if-unmodified-since", "range"):
+            value = headers.get(name, "")
+            lines.append("" if name == "content-length" and value == "0" else value)
+        lines += [f"{k}:{headers[k]}" for k in sorted(headers) if k.startswith("x-ms-")]
+        lines.append(f"/{self.ACCOUNT}{raw}")
+        lines += [f"{k}:{v}" for k, v in sorted(urllib.parse.parse_qsl(query, keep_blank_values=True))]
+        return headers.get("authorization") == f"SharedKey {self.ACCOUNT}:{self._sign(chr(10).join(lines))}"
+
+    # ---- requests
+    @staticmethod
+    def _fail(status: int, code: str) -> Response:
+        return Response("", status, headers={"x-ms-error-code": code})
+
+    def app(self, environ, start_response):
+        req = Request(environ)
+        body = req.get_data()
+        with self.lock:
+            self.calls.append(f"{req.method} {req.path}?{req.query_string.decode()}")
+            if not self._authorized(req, environ):
+                resp = self._fail(403, "AuthenticationFailed")
+            elif req.headers.get("Content-MD5") and req.headers["Content-MD5"] != \
+                    base64.b64encode(hashlib.md5(body).digest()).decode():
+                resp = self._fail(400, "Md5Mismatch")
+            else:
+                parts = req.path.split("/", 3)[2:]
+                container, blob = (parts + ["", ""])[:2]
+                resp = self._handle(req, body, container, blob)
+        return resp(environ, start_response)
+
+    def _new(self, container: str, name: str, data: bytes, tier: str = "", md5: str = "", meta=None) -> Response:
+        blobs = self.containers[container]
+        if name in blobs and blobs[name]["version"]:
+            self.old.setdefault((container, name), []).append(blobs[name])
+        version = f"2026-01-01T00:00:00.{next(self._ids):07d}Z" if self.versioning else ""
+        blobs[name] = {"data": data, "tier": tier or "Hot", "md5": md5, "mtime": time.time(), "version": version,
+                       "meta": meta or {}}
+        self.blocks.pop((container, name), None)
+        return Response("", 201)
+
+    def _delete(self, container: str, name: str) -> None:
+        blob = self.containers[container].pop(name)
+        if blob["version"]:
+            self.old.setdefault((container, name), []).append(blob)
+
+    def _find(self, container: str, name: str, version: str):
+        current = self.containers.get(container, {}).get(name)
+        if not version:
+            return current
+        kept = [current] if current else []
+        return next((b for b in kept + self.old.get((container, name), []) if b["version"] == version), None)
+
+    def _handle(self, req, body: bytes, container: str, name: str) -> Response:
+        args, method = req.args, req.method
+        comp = args.get("comp", "")
+        if not container:
+            return self._xml("<Containers>" + "".join(
+                f"<Container><Name>{c}</Name><Properties/></Container>" for c in sorted(self.containers))
+                + "</Containers>")
+        if args.get("restype") == "container":
+            if method == "PUT":
+                if container in self.containers:
+                    return self._fail(409, "ContainerAlreadyExists")
+                self.containers[container] = {}
+                return Response("", 201)
+            if container not in self.containers:
+                return self._fail(404, "ContainerNotFound")
+            if method == "DELETE":
+                del self.containers[container]
+                return Response("", 202)
+            return self._list(container, args) if comp == "list" else Response("", 200)
+        if container not in self.containers:
+            return self._fail(404, "ContainerNotFound")
+        blobs = self.containers[container]
+        if comp == "block":
+            if self.fail_after_blocks is not None and len(self.block_puts) >= self.fail_after_blocks:
+                return self._fail(403, "AuthorizationFailure")
+            self.block_puts.append(args["blockid"])
+            self.blocks.setdefault((container, name), {})[args["blockid"]] = body
+            return Response("", 201)
+        if comp == "blocklist":
+            staged = self.blocks.get((container, name), {})
+            if method == "GET":
+                if not staged and name not in blobs:
+                    return self._fail(404, "BlobNotFound")
+                return self._xml("<UncommittedBlocks>" + "".join(
+                    f"<Block><Name>{i}</Name><Size>{len(d)}</Size></Block>" for i, d in staged.items())
+                    + "</UncommittedBlocks>")
+            data = b"".join(staged[e.text] for e in ET.fromstring(body))
+            return self._new(container, name, data, req.headers.get("x-ms-access-tier", ""))
+        if comp == "copy":
+            return Response("", 204)
+        if method == "PUT" and "x-ms-copy-source" in req.headers:
+            url = urllib.parse.urlsplit(req.headers["x-ms-copy-source"])
+            _, _, src_container, src_name = urllib.parse.unquote(url.path).split("/", 3)
+            version = dict(urllib.parse.parse_qsl(url.query)).get("versionid", "")
+            source = self._find(src_container, src_name, version)
+            if source is None:
+                return self._fail(404, "BlobNotFound")
+            self._new(container, name, source["data"], req.headers.get("x-ms-access-tier", ""), source["md5"],
+                      source["meta"])
+            status = "pending" if self.pending_copies else "success"
+            return Response("", 202, headers={"x-ms-copy-status": status, "x-ms-copy-id": "copy-1"})
+        if method == "PUT":
+            meta = {k: v for k, v in req.headers.items() if k.lower().startswith("x-ms-meta-")}
+            return self._new(container, name, body, req.headers.get("x-ms-access-tier", ""),
+                             req.headers.get("Content-MD5", ""), meta)
+        blob = self._find(container, name, args.get("versionid", ""))
+        if blob is None:
+            return self._fail(404, "BlobNotFound")
+        if method == "DELETE":
+            self._delete(container, name)
+            return Response("", 202)
+        headers = {"Last-Modified": http_date(blob["mtime"]), "x-ms-access-tier": blob["tier"]}
+        if blob["md5"]:
+            headers["Content-MD5"] = blob["md5"]
+        if blob["version"]:
+            headers["x-ms-version-id"] = blob["version"]
+        data = blob["data"]
+        if method == "HEAD":
+            if self.pending_copies:
+                self.pending_copies -= 1
+                headers["x-ms-copy-status"] = "pending" if self.pending_copies else "success"
+            resp = Response(status=200, headers=headers)
+            resp.headers["Content-Length"] = str(len(data))
+            resp.automatically_set_content_length = False
+            return resp
+        m = re.match(r"bytes=(\d+)-", req.headers.get("x-ms-range", ""))
+        if m:
+            return Response(data[int(m.group(1)):], 206, headers=headers)
+        return Response(data, 200, headers=headers)
+
+    def _list(self, container: str, args) -> Response:
+        prefix, delimiter = args.get("prefix", ""), args.get("delimiter", "")
+        include = args.get("include", "").split(",")
+        rows = [(n, b, True) for n, b in self.containers[container].items()]
+        if "versions" in include:
+            rows += [(n, b, False) for (c, n), kept in self.old.items() if c == container for b in kept]
+        if "uncommittedblobs" in include:
+            rows += [(n, {"data": b"", "tier": "", "mtime": 0, "version": ""}, False)
+                     for (c, n) in self.blocks if c == container]
+        items: dict[tuple, str] = {}
+        for n, b, current in sorted(rows, key=lambda r: (r[0], r[1]["version"])):
+            if not n.startswith(prefix):
+                continue
+            rest = n[len(prefix):]
+            if delimiter and delimiter in rest:
+                folder = prefix + rest.split(delimiter)[0] + delimiter
+                items[(folder,)] = f"<BlobPrefix><Name>{escape(folder)}</Name></BlobPrefix>"
+                continue
+            extra = ""
+            if "versions" in include and b["version"]:
+                extra = f"<VersionId>{b['version']}</VersionId>"
+                extra += "<IsCurrentVersion>true</IsCurrentVersion>" if current else ""
+            items[(n, b["version"])] = (
+                f"<Blob><Name>{escape(n)}</Name>{extra}<Properties><Content-Length>{len(b['data'])}</Content-Length>"
+                f"<Last-Modified>{http_date(b['mtime'])}</Last-Modified><AccessTier>{b['tier']}</AccessTier>"
+                "</Properties></Blob>")
+        values = list(items.values())
+        start = int(args.get("marker") or 0)
+        size = min(self.page, int(args.get("maxresults") or 5000))
+        more = str(start + size) if start + size < len(values) else ""
+        return self._xml(f"<Blobs>{''.join(values[start:start + size])}</Blobs><NextMarker>{more}</NextMarker>")
+
+    @staticmethod
+    def _xml(inner: str) -> Response:
+        return Response(f'<?xml version="1.0" encoding="utf-8"?><EnumerationResults>{inner}</EnumerationResults>',
+                        200, content_type="application/xml")

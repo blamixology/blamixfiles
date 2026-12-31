@@ -14,7 +14,8 @@ COLORS = ["", "#ff6b6b", "#ffa94d", "#ffd43b", "#69db7c", "#38d9a9",
 
 URL_SCHEMES = {"sftp": "sftp", "scp": "scp", "ftp": "ftp", "ftps": "ftps",
                "dav": "webdav", "webdav": "webdav", "davs": "webdavs", "webdavs": "webdavs",
-               "ftpes": "ftps", "ftpis": "ftps-implicit", "s3": "s3", "smb": "smb"}
+               "ftpes": "ftps", "ftpis": "ftps-implicit", "s3": "s3", "smb": "smb",
+               "gs": "gcs", "gcs": "gcs", "azure": "azure", "azblob": "azure"}
 
 
 def _id() -> str:
@@ -44,7 +45,7 @@ class Site:
     tls_verify: bool = True           # FTPS: verify the server certificate
     tls_pinned: str = ""              # FTPS/WebDAVS: sha256 of a self-signed cert the user trusted
     s3_region: str = ""               # S3: region (empty = us-east-1 / provider default)
-    s3_storage_class: str = ""        # S3: what uploads are stored as (empty = provider default)
+    s3_storage_class: str = ""        # object storage: class/tier uploads are stored as (empty = default)
     jump_id: str = ""                 # SFTP/SCP: id of another saved site used as a jump host
     proxy: str = ""                   # "" | "system" | socks5://host:port | http://host:port
     proxy_user: str = ""
@@ -81,7 +82,12 @@ class Site:
         user = f"{self.username}@" if self.username else ""
         from .core.backends import DEFAULT_PORTS
         port = f":{self.port}" if self.port and self.port != DEFAULT_PORTS.get(self.protocol) else ""
-        return f"{self.protocol}://{user}{self.host}{port}"
+        host = self.host
+        if not host and self.protocol == "azure":
+            return f"azure://{self.username}"
+        if not host and self.protocol == "gcs":
+            host = "storage.googleapis.com"
+        return f"{self.protocol}://{user}{host}{port}"
 
     @property
     def is_ssh(self) -> bool:
@@ -115,12 +121,12 @@ class Site:
         u = urlsplit(url)
         proto = URL_SCHEMES.get(u.scheme.lower())
         if not proto:
-            raise ValueError(f"Unknown protocol '{u.scheme}' (use sftp, scp, ftp, ftps, ftpis, dav, davs or s3)")
+            raise ValueError(f"Unknown protocol '{u.scheme}' (use sftp, scp, ftp, ftps, ftpis, dav, davs, s3, gs or azure)")
         if not u.hostname:
             raise ValueError("No host name in the address")
         s = cls(protocol=proto, host=u.hostname, port=u.port or 0,
                 username=unquote(u.username or ""), password=unquote(u.password or ""))
-        if proto in ("webdav", "webdavs", "s3") and not s.password and s.username:
+        if proto in ("webdav", "webdavs", "s3", "gcs", "azure") and not s.password and s.username:
             s.auth = "ask"
         if proto.startswith("ftp") and not s.username:
             s.auth = "anonymous"
@@ -246,13 +252,15 @@ class Store:
                 hops.append(address(s))
             return tuple(hops)
 
+        from .core.backends import OPTIONAL_HOST
+
         incoming = {s.id: s for s in sites}
         existing = {(address(s), route(s, self.sites)): s.id for s in self.sites.values()}
         before = {address(s): s.id for s in self.sites.values()}     # for sources that name no jump host
         same: dict[str, str] = {}             # imported id -> id of the site that's kept
         added_sites: list[Site] = []
         for s in sites:
-            if not s.host:
+            if not s.host and s.protocol not in OPTIONAL_HOST:
                 continue
             key = (address(s), route(s, incoming))
             found = existing.get(key) or (None if s.jump_id else before.get(address(s)))

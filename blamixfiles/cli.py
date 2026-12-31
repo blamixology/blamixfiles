@@ -29,7 +29,7 @@ from . import __version__, keychain
 from .core import engine as E
 from .core.filters import parse_age, parse_size
 from .core import ssh
-from .core.backends import open_backend
+from .core.backends import STORAGE_CLASSES, open_backend
 from .core.backends.ftp import UntrustedCertificate
 from .core.errors import friendly
 from .models import Site, Store
@@ -519,9 +519,10 @@ def cmd_put(a) -> int:
         if not os.path.exists(src):
             raise UsageError(f"Not found: {src}")
     if a.storage_class:
-        if site.protocol != "s3":
-            raise UsageError("--storage-class is for S3 sites")
-        site.s3_storage_class = a.storage_class.upper()     # for this run only
+        if site.protocol not in STORAGE_CLASSES:
+            raise UsageError("--storage-class is for S3, Google Cloud Storage and Azure sites")
+        # for this run only; Azure spells its tiers "Cool", and matches them whatever the case
+        site.s3_storage_class = a.storage_class if site.protocol == "azure" else a.storage_class.upper()
     b = connect(site)             # settle host key / password questions before the workers start
     path = path or b.home()
     b.close()
@@ -909,16 +910,16 @@ def main(argv: list[str] | None = None) -> None:
         _wait_argument(p)
         _links_argument(p)
         if name == "put":
-            p.add_argument("--storage-class", metavar="CLASS", help="S3: store as STANDARD_IA, GLACIER, …")
+            p.add_argument("--storage-class", metavar="CLASS", help="object storage: store as STANDARD_IA, NEARLINE, Cool, …")
         p.add_argument("-q", "--quiet", action="store_true")
         p.add_argument("--json", action="store_true", help="print the result as one JSON document")
         p.set_defaults(fn=fn)
     p = sub.add_parser("share", help="make a link that lets anyone who has it read a file")
     p.add_argument("target")
     p.add_argument("--expires", type=_duration, default=0, metavar="TIME",
-                   help="how long it works: 30m, 2h, 7d (S3: 24h unless given, at most 7d)")
+                   help="how long it works: 30m, 2h, 7d (S3, GCS, Azure: 24h unless given, at most 7d)")
     p.set_defaults(fn=cmd_share)
-    p = sub.add_parser("versions", help="list, fetch or restore stored file versions (S3 buckets with versioning)")
+    p = sub.add_parser("versions", help="list, fetch or restore stored file versions (S3 and Azure with versioning)")
     p.add_argument("target")
     what = p.add_mutually_exclusive_group()
     what.add_argument("--restore", metavar="ID", help="make this version current again")

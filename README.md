@@ -68,7 +68,8 @@ else changed the file meanwhile. On 2FA SSH servers you enter the code once; tra
 
 - **Protocols:** SFTP (password, keys, SSH agent, keyboard-interactive/2FA), SCP (SSH servers without SFTP),
   FTP, FTPS explicit and implicit, WebDAV/WebDAVS (Nextcloud, ownCloud, NAS), S3-compatible storage
-  (AWS, Backblaze B2, Cloudflare R2, Wasabi, Hetzner, MinIO, …), **SMB** (Windows shares, NAS boxes),
+  (AWS, Backblaze B2, Cloudflare R2, Wasabi, Hetzner, MinIO, …), **Azure Blob Storage**, **Google Cloud Storage**,
+  **SMB** (Windows shares, NAS boxes),
   **Google Drive, Dropbox, OneDrive** (sign in with the browser): all free, no "Pro" tier
 - **Site manager:** groups, colors, a **production flag** (red tab, extra confirmation before deleting or
   uploading), per-site parallel transfers and speed limits, a start folder on both sides
@@ -82,13 +83,16 @@ else changed the file meanwhile. On 2FA SSH servers you enter the code once; tra
   works directly in quick connect and the CLI, without importing it
 - **Terminals:** *Open SSH terminal here* opens a shell in the folder you're looking at; *Open in BlamixShell*
   hands the site to [BlamixShell](https://github.com/blamixology/blamixshell) 1.17+ (its saved server is reused)
-- **Share links:** *Copy share link…* for S3 (expires, at most 7 days), Dropbox, Google Drive, OneDrive and
+- **Share links:** *Copy share link…* for S3, Google Cloud Storage and Azure (expires, at most 7 days), Dropbox, Google Drive, OneDrive and
   Nextcloud. It asks first, because anyone with the link can read the file. Google Drive links don't expire, and
   Dropbox expiry needs a paid account
 - **S3 extras:** choose the storage class of uploads; on buckets with versioning, restore or download older
   versions and bring back deleted files
+- **Azure Blob Storage:** the storage account name and an account key or SAS token; access tiers, and versions
+  where the account keeps them. A SAS token can't make share links. **Google Cloud Storage:** an HMAC key pair
+  (Cloud Storage → Settings → Interoperability); object versions aren't offered
 - **Proxies:** SOCKS5 or HTTP (CONNECT) per site, with a login kept in the vault, or this computer's proxy
-  setting; works for SSH, FTP/FTPS, WebDAV, S3 and the cloud drives. SMB can't use one. A site with a proxy
+  setting; works for SSH, FTP/FTPS, WebDAV, S3, Azure, Google Cloud Storage and the cloud drives. SMB can't use one. A site with a proxy
   never connects around it
 - **Old FTP servers:** file times from servers that only speak `LIST` are corrected for the server's
   time zone (detected automatically, or set per site), so sync doesn't re-copy unchanged files
@@ -124,7 +128,7 @@ else changed the file meanwhile. On 2FA SSH servers you enter the code once; tra
   (View → Transfer log…, `blamixfiles log`)
 - **Thousands of small files over SSH:** tick *Small files* in the site to send a new folder as one `tar`
   stream (about 5x faster in our 20,000-file test; needs a shell and `tar` on the server)
-- **Copies within one server are made by the server** (SFTP/SCP with a shell, S3, WebDAV, Google Drive, Dropbox,
+- **Copies within one server are made by the server** (SFTP/SCP with a shell, S3, Azure, Google Cloud Storage, WebDAV, Google Drive, Dropbox,
   OneDrive), so nothing travels through this computer; right-click → *Duplicate* makes a copy next to the original
 - **Symbolic links:** copy what they point to (default), skip them, or recreate the same link on the other side
   (SFTP, SCP, this computer): speed menu → *Symbolic links*, the sync window, or `--links`. Folder links that
@@ -133,7 +137,7 @@ else changed the file meanwhile. On 2FA SSH servers you enter the code once; tra
   target folder once instead of asking about every file)
 - **Checksums:** optionally verify every transfer (SHA-256/MD5 on the server via `sha256sum`, FTP `HASH`,
   or the S3 ETag)
-- **Big files resume:** S3 multipart and Nextcloud chunked uploads pick up where they stopped, even
+- **Big files resume:** S3 multipart, Azure block and Nextcloud chunked uploads pick up where they stopped, even
   after a crash or restart (parts already on the server are checked against your file first)
 
 ### Sync and automation

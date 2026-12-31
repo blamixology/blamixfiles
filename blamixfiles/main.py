@@ -157,7 +157,7 @@ def _selftest(app) -> int:
     import pygments.lexers  # noqa: F401  (bundled?)
     import httpx  # noqa: F401
     import smbclient  # noqa: F401  (SMB)
-    from .core.backends import dropbox, gdrive, onedrive, smb  # noqa: F401  (imported lazily by the app)
+    from .core.backends import azure, dropbox, gcs, gdrive, onedrive, smb  # noqa: F401  (imported lazily by the app)
     import boto3                         # the S3 model must survive packaging/pruning
     boto3.session.Session().client("s3", region_name="us-east-1", aws_access_key_id="x",
                                    aws_secret_access_key="y")
