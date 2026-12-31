@@ -882,3 +882,38 @@ def test_two_way_profile_remembers(app, window, tmp_path, monkeypatch):
         dlg._invalidate()
         dlg.run_compare()
         assert dlg.plan is None and "not a size" in dlg.summary.text()
+
+
+def test_sync_backup_and_undo_from_the_menu(app, window, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    from blamixfiles.core.sync import SyncOptions, SyncProfile
+    from blamixfiles.ui.sync_dialog import SyncDialog
+    monkeypatch.setenv("BLAMIXFILES_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: QMessageBox.Yes))
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.Yes))
+    local, root = tmp_path / "L", tmp_path / "srv"
+    local.mkdir()
+    (root / "www").mkdir(parents=True)
+    (local / "page.html").write_text("the new page")
+    (root / "www" / "page.html").write_text("old")
+    with SFTPTestServer(root) as srv:
+        site = Site(name="web", protocol="sftp", host="127.0.0.1", port=srv.port, username=USER,
+                    password=PASSWORD, local_dir=str(local), remote_dir="/www")
+        window.store.upsert(site)
+        window.open_site(window.store.sites[site.id])
+        tab = window.site_tabs()[0]
+        assert wait(app, lambda: tab.remote.path == "/www" and tab.local.path == str(local))
+        profile = SyncProfile("Deploy", site.id, str(local), "/www", SyncOptions(backup=True))
+        window.store.save_profile(profile.to_dict())
+        window.reload_profiles()
+        dlg = SyncDialog(window, tab, profile, auto_compare=True)
+        assert dlg.backup.isChecked()
+        assert wait(app, lambda: dlg.plan is not None), dlg.summary.text()
+        dlg.apply()
+        assert wait(app, lambda: (root / "www" / "page.html").read_text() == "the new page")
+        from blamixfiles.core import rollback
+        key = rollback.key_for(window.store.sites[site.id], str(local), "/www")
+        assert wait(app, lambda: rollback.runs(key) and "sig" in rollback.runs(key)[-1]["ops"][0])
+        window.undo_sync(window.store.find_profile("Deploy"))
+        assert wait(app, lambda: (root / "www" / "page.html").read_text() == "old" and not rollback.runs(key))

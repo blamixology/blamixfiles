@@ -74,6 +74,13 @@ class SyncDialog(QDialog):
                                "Every delete is listed below before anything happens.")
         opts.addSpacing(12)
         opts.addWidget(self.mirror)
+        self.backup = QCheckBox("Keep what it replaces or deletes")
+        self.backup.setChecked(opt.backup)
+        self.backup.setToolTip("Move those files to .blamixfiles-backup on the same side, so that "
+                               "Sync → Undo last sync can put them back. On a web server, make sure "
+                               "that folder can't be downloaded.")
+        self.backup_keep = opt.backup_keep
+        opts.addWidget(self.backup)
         opts.addStretch(1)
         opts.addWidget(QLabel("Compare by"))
         self.compare_by = QComboBox()
@@ -133,6 +140,7 @@ class SyncDialog(QDialog):
         self.compare_by.currentIndexChanged.connect(lambda *_: self._invalidate())
         self.links.currentIndexChanged.connect(lambda *_: self._invalidate())
         self.gitignore.toggled.connect(lambda *_: self._invalidate())
+        self.backup.toggled.connect(lambda *_: self._invalidate())
 
         self.tree = QTreeWidget()
         self.tree.setObjectName("Files")
@@ -187,7 +195,8 @@ class SyncDialog(QDialog):
         return S.SyncOptions(direction=direction, mirror=self.mirror.isChecked() and direction != "both",
                              compare=self.compare_by.currentData(), tolerance=self.tolerance,
                              excludes=[x.strip() for x in self.excludes.text().split(",") if x.strip()],
-                             links=self.links.currentData(), gitignore=self.gitignore.isChecked(), **limits)
+                             links=self.links.currentData(), gitignore=self.gitignore.isChecked(),
+                             backup=self.backup.isChecked(), backup_keep=self.backup_keep, **limits)
 
     def _direction_changed(self) -> None:
         both = self.dir_group.checkedButton().property("key") == "both"
@@ -346,7 +355,8 @@ class SyncDialog(QDialog):
             if QMessageBox.warning(self, "Delete files?",
                                    f"This deletes {len(deletes)} item(s) {where}:\n\n{sample}{warn}\n\n"
                                    "They are deleted after all transfers have succeeded. "
-                                   "This can't be undone. Continue?",
+                                   + ("They are kept in the rollback folder. " if p.options.backup
+                                      else "This can't be undone. ") + "Continue?",
                                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
                 return
         self.apply_btn.setEnabled(False)
@@ -381,7 +391,7 @@ class SyncDialog(QDialog):
                 tab.remote.refresh()
             except RuntimeError:          # the tab was closed meanwhile
                 pass
-        if deletes or (n and hooks) or self.plan.state:
+        if deletes or (n and hooks) or self.plan.state or self.plan.run:
             self.win.after_sync(self.plan, self.site, jobs, hooks, refresh)
         refresh()
         self.accept()

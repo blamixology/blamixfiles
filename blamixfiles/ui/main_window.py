@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QFileDialog, QH
 
 from .. import __version__, keychain, updater
 from ..core import engine as E
+from ..core.errors import friendly
 from ..core.queue_store import QueueStore
 from ..core.vfs import Entry
 from ..models import Site, Store
@@ -787,6 +788,9 @@ class MainWindow(QMainWindow):
                     when = planned.get(p["name"], "")
                     sm.addAction(p["name"] + (f"   ({when})" if when else ""),
                                  lambda p=p, when=when: self.schedule_profile(p["name"], when))
+            um = m.addMenu(icon("retry"), "Undo last sync")
+            for p in profiles:
+                um.addAction(p["name"], lambda p=p: self.undo_sync(p))
             dm = m.addMenu(icon("trash"), "Delete profile")
             for p in profiles:
                 dm.addAction(p["name"], lambda p=p: self._delete_profile(p["name"]))
@@ -809,8 +813,9 @@ class MainWindow(QMainWindow):
                 problem = bool(cleanup.skipped or cleanup.errors)
                 if cleanup.deleted or problem:
                     on_ui(lambda: (self.show_message(f"Sync: {cleanup.summary()}", problem), refresh()))
-                if cleanup.history_error:
-                    on_ui(lambda: self.show_message(cleanup.history_error, True))
+                for note in (cleanup.history_error, cleanup.rollback_error):
+                    if note:
+                        on_ui(lambda note=note: self.show_message(note, True))
                 if hooks is None:
                     return
                 name, command, webhook, info = hooks
@@ -823,6 +828,38 @@ class MainWindow(QMainWindow):
             threading.Thread(target=work, daemon=True, name="sync-finish").start()
         timer.timeout.connect(check)
         timer.start()
+
+    def undo_sync(self, p: dict) -> None:
+        from ..core import rollback
+        from ..core import sync as S
+        from ..core.backends.local import LocalBackend
+        site = self.store.sites.get(p["site_id"])
+        if site is None:
+            return
+        items = rollback.runs(rollback.key_for(site, p["local_dir"], p["remote_dir"]))
+        if not items:
+            self.show_message(f"Nothing to undo for “{p['name']}”: it has no run with a rollback folder", True)
+            return
+        warn = f"\n\n{site.label} is a PRODUCTION server." if site.production else ""
+        if QMessageBox.question(self, "Undo last sync",
+                                f"Undo the sync of “{p['name']}” from {items[-1]['stamp']}?\n\nFiles it "
+                                "replaced or deleted are put back, and files it added are removed. Anything "
+                                f"changed since is left alone.{warn}") != QMessageBox.Yes:
+            return
+
+        def work() -> None:
+            try:
+                remote = self.engine.connector(site)
+                try:
+                    out = S.undo_last(site, p["local_dir"], p["remote_dir"], remote, LocalBackend())
+                finally:
+                    remote.close()
+                text = f"Undo “{p['name']}”: " + (out.summary() if out else "nothing to undo")
+                problem = bool(out and (out.errors or out.kept))
+            except Exception as e:  # noqa: BLE001
+                text, problem = f"Undo “{p['name']}” failed: {friendly(e)}", True
+            on_ui(lambda: self.show_message(text, problem))
+        threading.Thread(target=work, daemon=True, name="sync-undo").start()
 
     def schedule_profile(self, name: str, current: str = "") -> None:
         from ..core import schedule as SC

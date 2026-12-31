@@ -21,12 +21,13 @@ import time
 from dataclasses import asdict, dataclass, field
 from typing import Callable
 
+from . import rollback
 from .engine import DONE, Job, TransferEngine
-from .errors import friendly
+from .errors import BackendError, friendly
 from .filters import Filter
 from .links import FOLLOW, RECREATE, SKIP, loops, portable
 from .partial import is_part
-from .syncstate import State
+from .syncstate import State, state_dir, state_key
 from .vfs import Backend, Cancelled, Entry
 
 UPLOAD, DOWNLOAD = "upload", "download"
@@ -55,6 +56,8 @@ class SyncOptions:
     min_size: int = 0
     newer: float = 0                 # only files changed within this many seconds; 0 = any
     older: float = 0                 # only files not changed for this many seconds
+    backup: bool = False             # keep what is replaced or deleted (see rollback.py)
+    backup_keep: int = 5             # how many runs' backups to keep
 
     @classmethod
     def from_dict(cls, d: dict) -> "SyncOptions":
@@ -100,6 +103,8 @@ class Plan:
     note: str = ""
     filtered: set = field(default_factory=set)       # files left out by size or age
     state: State | None = None       # set for a saved profile
+    run: dict | None = None          # the rollback record of this apply (see rollback.py)
+    run_key: str = ""
     local_seen: dict[str, Entry] = field(default_factory=dict)
     remote_seen: dict[str, Entry] = field(default_factory=dict)
     hashes: dict[str, list] = field(default_factory=dict)      # rel -> [algo, digest] of equal content
@@ -135,7 +140,7 @@ class Plan:
 # ------------------------------------------------------------------ scanning
 def excluded(rel: str, name: str, rules: list[str] | Filter, is_dir: bool = False) -> bool:
     """Is `rel` left out (see filters.py)?"""
-    if is_part(name):                  # unfinished transfers are never synced (or deleted by one)
+    if name == rollback.BACKUP_DIR or is_part(name):   # never synced (or deleted by a sync)
         return True
     return (rules if isinstance(rules, Filter) else Filter(rules)).excludes(rel, is_dir)
 
@@ -452,6 +457,9 @@ def apply(plan: Plan, site, engine: TransferEngine, remote: Backend, local: Back
     call finish() with these jobs once they have all ended. `remote`/`local` are connected
     backends used for the folders (transfers use the engine's own connections)."""
     enabled = [a for a in plan.actions if a.enabled]
+    plan.run = None
+    if plan.options.backup and any(a.kind != CONFLICT or a.keep_both for a in enabled):
+        _begin_run(plan, site, enabled, remote)
     enabled += _split_conflicts(plan, [a for a in enabled if a.keep_both and a.can_keep_both])
     for a in enabled:                       # folders first, parents before children
         if a.kind == MKDIR_REMOTE:
@@ -470,9 +478,56 @@ def apply(plan: Plan, site, engine: TransferEngine, remote: Backend, local: Back
                             local_path(plan.local_root, a.rel), size=a.remote.size,
                             mtime=a.remote.mtime, policy="overwrite", make_parents=True,
                             links=plan.options.links, link=a.remote.is_link, root=plan.local_root))
+    if plan.run:
+        for j in jobs:
+            b, root = (remote, plan.remote_root) if j.kind == UPLOAD else (local, plan.local_root)
+            rel = _rel_of(plan, j.kind, j.dst)
+            j.backup = rollback.backup_path(b, root, plan.run["stamp"], rel)
     if jobs:
         engine.add(jobs)
     return jobs
+
+
+def _rel_of(plan: Plan, direction: str, dst: str) -> str:
+    if direction == UPLOAD:
+        return dst[len(remote_path(plan.remote_root, "x")) - 1:]
+    return dst[len(local_path(plan.local_root, "x")) - 1:].replace(os.sep, "/")
+
+
+def _begin_run(plan: Plan, site, enabled: list[Action], remote: Backend) -> None:
+    """Note what is about to happen, before any of it does."""
+    if not remote.caps.rename:
+        raise BackendError("This server can't move files, so a sync here can't keep a rollback folder")
+    plan.run_key = rollback.key_for(site, plan.local_root, plan.remote_root)
+    stamp = rollback.new_stamp({r["stamp"] for r in rollback.runs(plan.run_key)})
+    ops: list[dict] = []
+    made: set[tuple[str, str]] = set()
+
+    def folders(side: str, rel: str) -> None:        # `rel` and its parents, where they are missing
+        seen = plan.local_seen if side == rollback.LOCAL else plan.remote_seen
+        parts = rel.split("/")
+        for i in range(1, len(parts) + 1):
+            sub = "/".join(parts[:i])
+            if sub not in seen and (side, sub) not in made:
+                made.add((side, sub))
+                ops.append({"op": "mkdir", "side": side, "rel": sub})
+
+    for a in enabled:
+        if a.kind in (MKDIR_REMOTE, MKDIR_LOCAL):
+            folders(rollback.REMOTE if a.kind == MKDIR_REMOTE else rollback.LOCAL, a.rel)
+    for a in enabled:
+        if a.kind in (UPLOAD, DOWNLOAD):
+            side = rollback.REMOTE if a.kind == UPLOAD else rollback.LOCAL
+            if "/" in a.rel:
+                folders(side, a.rel.rsplit("/", 1)[0])
+            there = a.remote if a.kind == UPLOAD else a.local
+            ops.append({"op": "replaced" if there else "created", "side": side, "rel": a.rel})
+    run = {"stamp": stamp, "ops": ops}
+    if plan.state is not None:
+        run["profile"] = plan.state.path.name
+        run["history"] = plan.state.items
+    plan.run = run
+    rollback.save(plan.run_key, rollback.runs(plan.run_key) + [run])
 
 
 def _conflict_name(rel: str, taken: set[str]) -> str:
@@ -502,6 +557,10 @@ def _split_conflicts(plan: Plan, conflicts: list[Action]) -> list[Action]:
         new = _conflict_name(a.rel, taken)
         taken.add(new.casefold())
         os.replace(local_path(plan.local_root, a.rel), local_path(plan.local_root, new))
+        if plan.run:
+            plan.run["ops"] += [{"op": "renamed", "side": rollback.LOCAL, "rel": a.rel, "to": new},
+                                {"op": "created", "side": rollback.REMOTE, "rel": new},
+                                {"op": "created", "side": rollback.LOCAL, "rel": a.rel}]
         out.append(Action(UPLOAD, new, False, a.local, None, "the copy from this computer"))
         out.append(Action(DOWNLOAD, a.rel, False, None, a.remote, "the copy from the server"))
     return out
@@ -514,6 +573,7 @@ class Cleanup:
     errors: list[str] = field(default_factory=list)
     skipped: str = ""                       # why nothing was deleted ("" = the deletes ran)
     history_error: str = ""                 # the profile's sync history couldn't be updated
+    rollback_error: str = ""                # the run couldn't be recorded for "Undo last sync"
 
     def summary(self) -> str:
         if self.skipped:
@@ -532,10 +592,76 @@ def finish(plan: Plan, jobs: list[Job], site, connector: Callable[[object], Back
     """Run the plan's deletes, then record what is in step now (for a saved profile)."""
     out = _delete(plan, jobs, site, connector, local)
     try:
+        _record_run(plan, jobs, site, connector, local)
+    except Exception as e:  # noqa: BLE001
+        out.rollback_error = f"Undo information is incomplete: {friendly(e)}"
+    try:
         remember(plan, jobs, site, connector, local, out.deleted)
     except Exception as e:  # noqa: BLE001 (the sync itself is done)
         out.history_error = f"The sync history wasn't saved: {friendly(e)}"
     return out
+
+
+def _record_run(plan: Plan, jobs: list[Job], site, connector: Callable[[object], Backend], local: Backend) -> None:
+    """Complete the run's record with what the targets look like now, and drop old backups."""
+    run = plan.run
+    if run is None:
+        return
+    done = {(j.kind, _rel_of(plan, j.kind, j.dst)) for j in jobs if j.status == DONE}
+    remote = connector(site)
+    try:
+        sides = {rollback.LOCAL: (local, plan.local_root), rollback.REMOTE: (remote, plan.remote_root)}
+        cache: dict = {}
+        ops = []
+        for op in run["ops"]:
+            if op["op"] in ("created", "replaced"):
+                b, root = sides[op["side"]]
+                arrived = (UPLOAD if op["side"] == rollback.REMOTE else DOWNLOAD, op["rel"]) in done
+                path = rollback.join(b, root, op["rel"])
+                now = _listed(b, path, cache) if b.stat(b.parent(path)) is not None else None
+                if op["op"] == "created" and not (arrived and now):
+                    continue
+                if now:
+                    op["sig"] = [now.size, now.mtime]
+            ops.append(op)
+        run["ops"] = ops
+        others = [r for r in rollback.runs(plan.run_key) if r["stamp"] != run["stamp"]]
+        if ops:
+            rollback.save(plan.run_key, others + [run])
+            rollback.save(plan.run_key, rollback.drop_old(others + [run], plan.options.backup_keep, sides))
+        else:
+            rollback.save(plan.run_key, others)
+    finally:
+        try:
+            remote.close()
+        except Exception:
+            pass
+
+
+def undo_last(site, local_root: str, remote_root: str, remote: Backend, local: Backend) -> rollback.Undone | None:
+    """Undo the newest recorded run of these two folders (None: there is none)."""
+    key = rollback.key_for(site, local_root, remote_root)
+    items = rollback.runs(key)
+    if not items:
+        return None
+    run = items[-1]
+    out = rollback.undo(run, {rollback.LOCAL: (local, local_root), rollback.REMOTE: (remote, remote_root)})
+    if not out.errors:                    # otherwise it stays, to be tried again
+        if "profile" in run:
+            _restore_history(run, site, local_root, remote_root)
+        rollback.save(key, items[:-1])
+    return out
+
+
+def _restore_history(run: dict, site, local_root: str, remote_root: str) -> None:
+    """A two-way profile must forget the undone run too, or its restored files look deleted."""
+    state = State.__new__(State)
+    state.path = state_dir() / run["profile"]
+    state.key = state_key(site.id, local_root, remote_root)
+    if run["history"] is None:
+        state.path.unlink(missing_ok=True)
+    else:
+        state.save(run["history"])
 
 
 def _listed(b: Backend, path: str, cache: dict) -> Entry | None:
@@ -649,11 +775,22 @@ def _delete(plan: Plan, jobs: list[Job], site, connector: Callable[[object], Bac
                                                     plan.options, a.kind == DELETE_LOCAL):
                         out.errors.append(f"{a.rel}: changed since the compare, so it was kept")
                         continue
-                if a.is_dir and not entry.is_link:
+                folder = a.is_dir and not entry.is_link
+                side = rollback.REMOTE if a.kind == DELETE_REMOTE else rollback.LOCAL
+                op = "deleted"
+                if folder and a.propagated:
                     # following a delete from the other side never takes files the sync didn't see
-                    b.rmdir(p) if a.propagated else b.remove_tree(p)
+                    b.rmdir(p)
+                    op = "rmdir"
+                elif plan.run:
+                    root = plan.remote_root if side == rollback.REMOTE else plan.local_root
+                    rollback.move(b, p, rollback.backup_path(b, root, plan.run["stamp"], a.rel), folder)
+                elif folder:
+                    b.remove_tree(p)
                 else:
                     b.remove(p)
+                if plan.run:
+                    plan.run["ops"].append({"op": op, "side": side, "rel": a.rel})
                 out.deleted.append(a.rel)
             except Exception as e:  # noqa: BLE001 (reported; the other deletes still run)
                 out.errors.append(f"{a.rel}: {friendly(e)}")

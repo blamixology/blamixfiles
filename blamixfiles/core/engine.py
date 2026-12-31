@@ -24,7 +24,7 @@ from typing import Callable
 
 from .errors import friendly, is_connection_error, is_unreachable
 from .links import FOLLOW, RECREATE, SKIP, loops, portable, stays_inside
-from . import tarstream
+from . import rollback, tarstream
 from .checksum import ALGOS
 from .partial import is_part, part_name
 from .pipe import Pipe
@@ -112,6 +112,8 @@ class Job:
     root: str = ""                # downloads: the local folder a recreated link must stay inside
     seen: Entry | None = None     # the target as listed when its folder was queued…
     seen_at: float = 0.0          # …and when (0 = not known: ask the server)
+    backup: str = ""              # sync: keep the target here before replacing it
+    preserved: bool = False       # …done (a retry must not keep the half-replaced one instead)
 
     @property
     def name(self) -> str:
@@ -662,7 +664,9 @@ class TransferEngine:
             if self._decide(job, -1, job.mtime, there) is None:
                 job.status = SKIPPED
                 return True
-            dst.remove(job.dst)
+            self._preserve(job, dst)
+            if dst.stat(job.dst) is not None:
+                dst.remove(job.dst)
         dst.symlink(target, job.dst)
         return True
 
@@ -1092,11 +1096,13 @@ class TransferEngine:
         job.done = job.resumed_from = offset
         job.partial = bool(part)
         if not part:
+            self._preserve(job, b)
             self._send(job, b, job.dst, offset)
         else:
             try:
                 if not (offset and offset == st.st_size):
                     self._send(job, b, part, offset)
+                self._preserve(job, b)
                 self._put_in_place(b, part, job.dst, existing)
             except Cancelled:
                 raise
@@ -1107,6 +1113,7 @@ class TransferEngine:
                 if is_connection_error(e) or not b.connected or 0 < job.done < st.st_size:
                     raise
                 job.done = job.resumed_from = 0
+                self._preserve(job, b)
                 self._send(job, b, job.dst, 0)
                 try:
                     b.remove(part)
@@ -1118,6 +1125,16 @@ class TransferEngine:
                 b.set_mtime(job.dst, st.st_mtime)
             except Exception:
                 pass
+
+    def _preserve(self, job: Job, b: Backend) -> None:
+        """Keep the file about to be replaced (a sync with a rollback folder)."""
+        if not job.backup or job.preserved:
+            return
+
+        def tick() -> None:
+            if job.cancel_flag:
+                raise Cancelled()
+        job.preserved = rollback.preserve(b, job.dst, job.backup, tick)
 
     def _send(self, job: Job, b: Backend, path: str, offset: int) -> None:
         with open(job.src, "rb") as f:
@@ -1197,6 +1214,9 @@ class TransferEngine:
                 shutil.copymode(dst, part)
             except OSError:
                 pass
+        if job.backup:
+            from .backends.local import LocalBackend
+            self._preserve(job, LocalBackend())
         os.replace(part, dst)
         job.partial = False
         if self.preserve_mtime and job.mtime:

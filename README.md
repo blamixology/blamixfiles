@@ -145,6 +145,10 @@ else changed the file meanwhile. On 2FA SSH servers you enter the code once; tra
   `temp/`, `**`), and *Use .gitignore* / `--gitignore` also applies the folder's own files to sync and watch.
   Sync can be limited by size and age (`--max-size 100M`, `--newer 7d`). Mirror mode never removes a whole
   folder that holds something left out
+- **Undo a sync:** tick *Keep what it replaces or deletes* (or `--backup`) and those files are moved to
+  `.blamixfiles-backup/<date-time>/` on the same side, for the last 5 runs. *Sync → Undo last sync*, or
+  `blamixfiles sync --undo "Deploy web"`, puts them back and removes what the run added; anything changed since
+  is left alone. **On a web server, block access to `.blamixfiles-backup`**, or old files can be downloaded
 
 ### Edit
 

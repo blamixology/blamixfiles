@@ -428,8 +428,9 @@ def _run(jobs_fn, policy: str, quiet: bool, limit_kb: int = 0, verify: bool = Fa
                     print(f"✔ deleted {rel}")
             for problem in ([cleanup.skipped] if cleanup.skipped else cleanup.errors):
                 print(f"✖ {problem}", file=sys.stderr)
-            if cleanup.history_error:
-                print(f"✖ {cleanup.history_error}", file=sys.stderr)
+            for note in (cleanup.history_error, cleanup.rollback_error):
+                if note:
+                    print(f"✖ {note}", file=sys.stderr)
         extra = dict(extra or {}, deleted=cleanup.deleted, delete_errors=cleanup.errors,
                      deletes_skipped=cleanup.skipped)
     bad_cleanup = cleanup is not None and bool(cleanup.errors or cleanup.skipped)
@@ -601,6 +602,10 @@ def cmd_sync(a) -> int:
         local_root = a.source
         hooks = None
         opt = S.SyncOptions(tolerance=2.0 if site.is_ssh else 60.0)
+    if a.undo:
+        return _undo(a, site, local_root, remote_root)
+    if a.backup:
+        opt.backup = True
     if a.direction:
         opt.direction = a.direction
     if a.mirror:
@@ -681,6 +686,34 @@ def cmd_sync(a) -> int:
                     finish=lambda connector: S.finish(plan, queued, site, connector, LocalBackend()))
     finally:
         b.close()
+
+
+def _undo(a, site, local_root: str, remote_root: str) -> int:
+    from .core import sync as S
+    from .core.backends.local import LocalBackend
+    if site.production and not a.yes:
+        if not sys.stdin.isatty():
+            raise UsageError(f"{site.label} is marked as production: add --yes to undo there")
+        if not _yes(f"{site.label} is marked as production. Undo the last sync?"):
+            return 1
+    b = connect(site)
+    try:
+        out = S.undo_last(site, os.path.abspath(local_root), remote_root or b.home(), b, LocalBackend())
+    finally:
+        b.close()
+    if out is None:
+        raise UsageError("Nothing to undo: no sync of these folders kept a rollback folder "
+                         "(tick it in the profile, or use --backup)")
+    if a.json:
+        print(json.dumps({"restored": out.restored, "kept": out.kept, "errors": out.errors}, indent=2))
+    else:
+        if not a.quiet:
+            for rel in out.restored:
+                print(f"✔ {rel}")
+        for line in out.kept + out.errors:
+            print(f"✖ {line}", file=sys.stderr)
+        print(out.summary())
+    return 1 if out.errors else 0
 
 
 # the sub-commands (the packaged app hands these to the command line instead of opening a window)
@@ -823,6 +856,10 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--older", type=_rule(parse_age), metavar="AGE", help="only files not changed for this long")
     p.add_argument("--dry-run", action="store_true", help="show the plan, change nothing")
     p.add_argument("--yes", action="store_true", help="allow deletes without asking")
+    p.add_argument("--backup", action="store_true",
+                   help="keep replaced and deleted files in .blamixfiles-backup on the same side")
+    p.add_argument("--undo", action="store_true",
+                   help="put back what the last sync with a rollback folder replaced or deleted")
     p.add_argument("--keep-both", action="store_true",
                    help="two-way: for files changed on both sides, keep the local copy under a new name")
     p.add_argument("--json", action="store_true", help="print the plan (and, when it runs, the result) as JSON")

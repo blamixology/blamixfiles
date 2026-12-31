@@ -168,3 +168,33 @@ def test_abort_unfinished(s3, monkeypatch):
     with pytest.raises(_Stop):
         b.upload(io.BytesIO(os.urandom(11 * mod.MB)), "/photos/x.bin", progress=_progress_with_skip([], [], 1))
     assert b.abort_unfinished("/photos/x.bin") == 1 and b._pending("photos", "x.bin") == []
+
+
+def test_sync_rollback_folder_on_s3(s3, tmp_path, monkeypatch):
+    monkeypatch.setenv("BLAMIXFILES_HOME", str(tmp_path / "home"))
+    b, site = s3
+    local = tmp_path / "site"
+    local.mkdir()
+    (local / "changed.txt").write_text("the new version")
+    (local / "new.txt").write_text("n")
+    for key, data in (("changed.txt", b"old"), ("stale.txt", b"stale"), ("dir/a.txt", b"a")):
+        b.upload(io.BytesIO(data), f"/photos/www/{key}")
+    opt = S.SyncOptions(direction="upload", mirror=True, tolerance=60, backup=True)
+
+    def scan_all():
+        return {r: (None if e.is_dir else b.read_bytes(e.path))
+                for r, e in S.scan(b, "/photos/www", []).items()}
+    before = scan_all()
+    plan = S.compare(S.scan(LocalBackend(), str(local), opt.excludes), S.scan(b, "/photos/www", opt.excludes),
+                     str(local), "/photos/www", opt)
+    eng = E.TransferEngine(lambda s: open_backend(s), workers=3)
+    jobs = S.apply(plan, site, eng, b, LocalBackend())
+    assert eng.wait(30) and all(j.status == E.DONE for j in jobs), [j.error for j in jobs]
+    out = S.finish(plan, jobs, site, eng.connector, LocalBackend())
+    eng.shutdown()
+    assert not out.errors and not out.rollback_error
+    assert set(scan_all()) == {"changed.txt", "new.txt"}
+    undone = S.undo_last(site, str(local), "/photos/www", b, LocalBackend())
+    assert not undone.errors and not undone.kept, undone
+    assert scan_all() == before
+    assert b.stat("/photos/www/.blamixfiles-backup") is None

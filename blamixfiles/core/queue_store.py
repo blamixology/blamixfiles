@@ -52,7 +52,8 @@ class QueueStore:
         if job.kind == "relay":                  # server -> server copies aren't kept across restarts
             return
         site_id = getattr(job.site, "id", "")
-        if not site_id or not self.keep_site(site_id):
+        # (a sync's rollback isn't saved: resumed without it, the file would be replaced for good)
+        if not site_id or not self.keep_site(site_id) or job.backup:
             return
         if job.status in (DONE, SKIPPED, CANCELLED):
             self._db.execute("DELETE FROM jobs WHERE key = ?", (job.key,))

@@ -15,8 +15,16 @@ from pathlib import Path
 from ..paths import data_dir
 
 
+def state_dir() -> Path:
+    return data_dir() / "sync-state"
+
+
 def path_for(profile: str) -> Path:
-    return data_dir() / "sync-state" / (hashlib.sha256(profile.lower().encode()).hexdigest()[:24] + ".db")
+    return state_dir() / (hashlib.sha256(profile.lower().encode()).hexdigest()[:24] + ".db")
+
+
+def state_key(site_id: str, local_root: str, remote_root: str) -> str:
+    return json.dumps([site_id, os.path.normcase(os.path.abspath(local_root)), remote_root.rstrip("/") or "/"])
 
 
 class State:
@@ -25,8 +33,7 @@ class State:
 
     def __init__(self, profile: str, site_id: str, local_root: str, remote_root: str):
         self.path = path_for(profile)
-        self.key = json.dumps([site_id, os.path.normcase(os.path.abspath(local_root)),
-                               remote_root.rstrip("/") or "/"])
+        self.key = state_key(site_id, local_root, remote_root)
         self.items: dict[str, dict] | None = self._load()
 
     def _load(self) -> dict[str, dict] | None:

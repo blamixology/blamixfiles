@@ -20,9 +20,10 @@ import time
 from typing import Callable
 
 from .filters import Filter
+from .rollback import BACKUP_DIR
 
 DEFAULT_IGNORE = (
-    ".git", ".svn", ".hg", ".idea", ".vscode", "node_modules", "__pycache__", ".venv", "venv",
+    BACKUP_DIR, ".git", ".svn", ".hg", ".idea", ".vscode", "node_modules", "__pycache__", ".venv", "venv",
     ".DS_Store", "Thumbs.db", "desktop.ini",
     "*.swp", "*.swo", "*.swx", "*~", ".#*", "#*#", "*.tmp", "*.temp", "*.part", "*.blamixfiles-part", "*.crdownload",
     "~$*", ".~lock.*",
