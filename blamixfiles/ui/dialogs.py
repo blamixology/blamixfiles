@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QForm
 from ..core import proxy
 from ..core.vfs import BackendError
 from ..core.backends import DEFAULT_PORTS, PROTOCOLS
+from ..core.backends.s3 import STORAGE_CLASSES
 from ..models import COLORS, Site
 from .theme import C, icon, style_window
 
@@ -413,6 +414,13 @@ class SiteDialog(_Base):
         else:
             self.tz.setEditText(cur)
         self.region = QLineEdit(s.s3_region, placeholderText="e.g. eu-central-1 (empty = provider default)")
+        self.storage = QComboBox()
+        self.storage.setEditable(True)
+        self.storage.addItems(["", *STORAGE_CLASSES])
+        self.storage.setCurrentText(s.s3_storage_class)
+        self.storage.lineEdit().setPlaceholderText("provider default")
+        self.storage.setToolTip("What files you upload are stored as. Archive classes (GLACIER, DEEP_ARCHIVE)\n"
+                                "can't be downloaded again without restoring them first.")
         self.jump = QComboBox()
         self.jump.addItem("none (connect directly)", "")
         for other in sorted(self.all_sites, key=lambda x: x.label.lower()):
@@ -487,6 +495,7 @@ class SiteDialog(_Base):
         form.addRow("Protocol", self.proto)
         form.addRow("Host", self.hp_widget)
         form.addRow("Region", self.region)
+        form.addRow("Storage class", self.storage)
         form.addRow("Jump host", self.jump)
         form.addRow("Proxy", self.proxy_row)
         form.addRow("Proxy login", self.proxy_login)
@@ -569,6 +578,7 @@ class SiteDialog(_Base):
         self.form.setRowVisible(self.passive, proto.startswith("ftp"))
         self.form.setRowVisible(self.tz, proto.startswith("ftp"))
         self.form.setRowVisible(self.region, s3)
+        self.form.setRowVisible(self.storage, s3)
         self.form.setRowVisible(self.jump, ssh_ and self.jump.count() > 1)
         self.form.setRowVisible(self.tar, ssh_)
         self.form.setRowVisible(self.proxy_row, not smb)
@@ -674,6 +684,7 @@ class SiteDialog(_Base):
         s.ftp_passive = self.passive.isChecked()
         s.ftp_tz = self._tz_value()
         s.s3_region = self.region.text().strip()
+        s.s3_storage_class = self.storage.currentText().strip().upper() if s.protocol == "s3" else ""
         s.jump_id = (self.jump.currentData() or "") if s.is_ssh else ""
         s.parallel = self.parallel.value()
         s.limit_up_kb = self.limit_up.value()

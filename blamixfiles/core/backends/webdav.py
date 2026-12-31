@@ -10,6 +10,9 @@ import hashlib
 import os
 import re
 import ssl
+from datetime import date
+from dataclasses import replace
+import time
 import xml.etree.ElementTree as ET
 from email.utils import parsedate_to_datetime
 from typing import BinaryIO, Iterator
@@ -53,6 +56,8 @@ class WebDAVBackend(Backend):
         self.http: httpx.Client | None = None
         self.base = f"{'https' if self.secure else 'http'}://{site.host}:{site.effective_port}"
         self.chunking: bool | None = None     # Nextcloud chunked uploads: None = not tried yet
+        if "/remote.php/dav/files/" in (site.remote_dir or ""):          # Nextcloud / ownCloud
+            self.caps = replace(self.caps, extra={**self.caps.extra, "share": "optional"})
 
     # ------------------------------------------------------------ connection
     def connect(self) -> None:
@@ -257,6 +262,31 @@ class WebDAVBackend(Backend):
     def _chunk_size(size: int) -> int:
         need = -(-size // 10_000)
         return max(CHUNK, -(-need // MB) * MB)
+
+    def share_link(self, path: str, expires: int = 0) -> str:
+        """Nextcloud / ownCloud: a public read-only link, through their sharing API."""
+        m = _NC_PATH.match(path.rstrip("/"))
+        if not m:
+            raise BackendError("Share links work for files under /remote.php/dav/files/<user>/")
+        data = {"path": path.rstrip("/")[m.end() - 1:], "shareType": "3", "permissions": "1"}
+        if expires:                  # a date only: round down so the link never outlives what was asked
+            day = date.fromtimestamp(time.time() + expires)
+            if day <= date.today():
+                raise BackendError("Nextcloud links expire on a date: choose at least 1 day")
+            data["expireDate"] = day.isoformat()
+        url = m.group("root").removesuffix("/remote.php/dav") + "/ocs/v2.php/apps/files_sharing/api/v1/shares"
+        r = self._req("POST", url, ok=(200, 201), params={"format": "json"}, data=data,
+                      headers={"OCS-APIRequest": "true"})
+        try:
+            body = r.json()["ocs"]
+            link = body["data"]["url"]
+        except (ValueError, KeyError, TypeError):
+            try:
+                why = r.json()["ocs"]["meta"]["message"]
+            except (ValueError, KeyError, TypeError):
+                why = "no link in the answer"
+            raise BackendError(f"The server didn't make a link: {why}") from None
+        return link
 
     def _nc_upload(self, fp, start: int, size: int, path: str, progress) -> bool:
         """True when uploaded; False when the server doesn't do chunked uploads."""

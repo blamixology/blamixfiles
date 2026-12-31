@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDialog, QHBoxLa
 
 from ..core.vfs import Cancelled, Entry
 from .bridge import on_ui
+from . import share as share_ui
 from .fmt import human_size, human_time
 from .folder_tree import FolderTree
 from .session import Session
@@ -27,7 +28,7 @@ COLS = ["Name", "Size", "Modified", "Permissions", "Owner"]
 class _Item(QTreeWidgetItem):
     def __init__(self, e: Entry):
         super().__init__([e.name + ("/" if e.is_dir else ""), "" if e.is_dir else human_size(e.size),
-                          human_time(e.mtime), e.perms, e.owner])
+                          human_time(e.mtime), e.perms or e.storage, e.owner])
         self.entry = e
         self.setIcon(0, icon("folder" if e.is_dir else "file", C["accent"] if e.is_dir else C["muted"], 16))
         self.setTextAlignment(1, Qt.AlignRight | Qt.AlignVCenter)
@@ -48,7 +49,7 @@ class _Item(QTreeWidgetItem):
         if col == 2:
             return a.mtime < b.mtime
         if col == 3:
-            return a.perms < b.perms
+            return (a.perms or a.storage) < (b.perms or b.storage)
         if col == 4:
             return a.owner < b.owner
         return a.name.lower() < b.name.lower()
@@ -313,6 +314,9 @@ class FilePane(QWidget):
                 self.folders.show_path(path, entries)
             except Exception:
                 pass
+        site = self.session.site
+        self.tree.headerItem().setText(3, "Storage class" if site is not None and site.protocol == "s3"
+                                       else COLS[3])
         self.tree.setSortingEnabled(False)
         self.tree.clear()
         items = [_Item(e) for e in entries]
@@ -750,6 +754,12 @@ class FilePane(QWidget):
                 m.addAction(icon("lock"), "Permissions…", self.chmod_selected)
             m.addAction(icon("copy"), "Copy path",
                         lambda: QApplication.clipboard().setText("\n".join(e.path for e in sel)))
+            how = b.caps.extra.get("share") if b is not None else None
+            if how and len(sel) == 1 and not (sel[0].is_dir and how == "required"):
+                m.addAction(icon("globe"), "Copy share link…", lambda: share_ui.share(self, sel[0]))
+            if b is not None and b.caps.extra.get("versions") and len(sel) == 1 and not sel[0].is_dir:
+                m.addAction(icon("refresh"), "Versions…",
+                            lambda: share_ui.VersionsDialog(self, sel[0].path, sel[0].name).exec())
             if len(sel) == 1 and sel[0].is_dir:
                 m.addAction(icon("gauge"), "Calculate size", lambda: self.calculate_size(sel[0]))
             if len(sel) > 1:
@@ -765,6 +775,8 @@ class FilePane(QWidget):
         m.addAction(icon("file"), "New file…", self.new_file)
         m.addAction(icon("folder-plus"), "New folder", self.new_folder)
         m.addAction(icon("refresh"), "Refresh", self.refresh)
+        if b is not None and b.caps.extra.get("versions") and self.path.strip("/"):
+            m.addAction(icon("trash"), "Deleted files…", lambda: share_ui.deleted_files(self, self.path))
         site = self.session.site
         if site is not None and site.is_ssh:
             m.addSeparator()

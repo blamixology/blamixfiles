@@ -3,6 +3,7 @@ Big files go up in an upload session (8 MB pieces); small ones in a single reque
 from __future__ import annotations
 
 import json
+import time
 
 from ..vfs import BackendError, Capabilities, Entry, ProgressFn
 from .cloud import CHUNK, CloudBackend
@@ -12,7 +13,7 @@ SINGLE_LIMIT = 16 * 1024 * 1024
 
 class DropboxBackend(CloudBackend):
     name = "dropbox"
-    caps = Capabilities(extra={"stream_upload": True}, copy=True, resume=False, rename=True, chmod=False, set_mtime=False, symlinks=False,
+    caps = Capabilities(extra={"stream_upload": True, "share": "optional"}, copy=True, resume=False, rename=True, chmod=False, set_mtime=False, symlinks=False,
                         atomic_replace=False)
     api_env = "BLAMIXFILES_DROPBOX_API"
     api_default = "https://api.dropboxapi.com"
@@ -88,6 +89,24 @@ class DropboxBackend(CloudBackend):
     def copy(self, src: str, dst: str, tick=None) -> None:
         self.request("POST", "/2/files/copy_v2", json={"from_path": self._p(src), "to_path": self._p(dst),
                                                        "autorename": False})
+
+    def share_link(self, path: str, expires: int = 0) -> str:
+        settings = {"expires": self.to_iso(time.time() + expires)} if expires else {}
+        try:
+            return self.request("POST", "/2/sharing/create_shared_link_with_settings",
+                                json={"path": self._p(path), "settings": settings}).json()["url"]
+        except BackendError as e:
+            if expires and ("settings_error" in str(e) or "not_authorized" in str(e)):
+                raise BackendError("Dropbox only lets paid accounts set when a link expires") from None
+            if "shared_link_already_exists" not in str(e):
+                raise
+        if expires:
+            raise BackendError("This already has a share link with other settings: change it on dropbox.com")
+        links = self.request("POST", "/2/sharing/list_shared_links",
+                             json={"path": self._p(path), "direct_only": True}).json().get("links", [])
+        if not links:
+            raise BackendError("Dropbox says there is a link but doesn't list it")
+        return links[0]["url"]
 
     # ---- data
     def download(self, path: str, fp, offset: int = 0, progress: ProgressFn | None = None) -> None:

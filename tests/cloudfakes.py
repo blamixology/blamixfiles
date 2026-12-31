@@ -51,6 +51,7 @@ class FakeCloud:
         self.n = 0
         self.calls: list[str] = []
         self.uploads: dict[str, dict] = {}
+        self.links: dict[str, dict] = {}
         self.server = make_server("127.0.0.1", 0, self.app, threaded=True)
         self.port = self.server.server_port
         self.base = f"http://127.0.0.1:{self.port}"
@@ -141,6 +142,8 @@ class FakeCloud:
 class FakeDropbox(FakeCloud):
     PAGE = 3
 
+    paid = False
+
     def meta(self, n: Node) -> dict:
         if n.folder:
             return {".tag": "folder", "name": n.name, "path_display": n.path()}
@@ -158,6 +161,16 @@ class FakeDropbox(FakeCloud):
         p = req.path
         arg = json.loads(req.headers.get("Dropbox-API-Arg", "null") or "null")
         body = req.get_json(silent=True) or {}
+        if p == "/2/sharing/create_shared_link_with_settings":
+            n = self.find(body["path"])
+            if body["settings"].get("expires") and not self.paid:
+                return self.err("settings_error/not_authorized")
+            if n.id in self.links:
+                return self.err("shared_link_already_exists")
+            self.links[n.id] = body["settings"]
+            return self.ok({"url": f"https://dropbox.example/{n.id}"})
+        if p == "/2/sharing/list_shared_links":
+            return self.ok({"links": [{"url": f"https://dropbox.example/{self.find(body['path']).id}"}]})
         if p == "/2/users/get_current_account":
             return self.ok({"email": "me@example.com"})
         if p == "/2/files/list_folder":
@@ -254,6 +267,14 @@ class FakeOneDrive(FakeCloud):
 
     def handle(self, req) -> Response:
         p = urllib.parse.unquote(req.path)
+        if p.endswith(":/createLink"):
+            n = self.find(p.split("root:", 1)[1].removesuffix(":/createLink"))
+            body = req.get_json()
+            self.links[n.id] = body
+            out = {"link": {"webUrl": f"https://onedrive.example/{n.id}"}}
+            if "expirationDateTime" in body:
+                out["expirationDateTime"] = body["expirationDateTime"]
+            return self.ok(out, 201)
         if p.startswith("/dl/"):
             n = self.by_id(p[4:])
             return self.ranged(req, n.data)
@@ -373,6 +394,11 @@ class FakeDrive(FakeCloud):
 
     def handle(self, req) -> Response:
         p = req.path
+        if p.endswith("/permissions") and req.method == "POST":
+            self.links[p.split("/")[-2]] = req.get_json()
+            return self.ok({"id": "anyoneWithLink"})
+        if req.args.get("fields") == "webViewLink":
+            return self.ok({"webViewLink": f"https://drive.example/{p.rsplit('/', 1)[1]}"})
         a = req.args
         if p == "/drive/v3/about":
             return self.ok({"user": {"emailAddress": "me@example.com"}})

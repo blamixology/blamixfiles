@@ -17,13 +17,17 @@ from typing import BinaryIO
 from urllib.parse import urlsplit
 
 from .. import proxy
-from ..vfs import Backend, BackendError, Cancelled, Capabilities, Entry, ProgressFn
+from ..vfs import Backend, BackendError, Cancelled, Capabilities, Entry, ProgressFn, Version
 
 BLOCK = 256 * 1024
 MULTIPART = 64 * 1024 * 1024        # files this big go up in parts, and can resume
 PART = 16 * 1024 * 1024             # part size (grows for huge files: S3 allows 10,000 parts)
 MAX_PARTS = 10_000
 PARALLEL = 4                        # parts in flight at once
+SHARE_DEFAULT = 24 * 3600           # how long a share link lasts unless asked otherwise
+SHARE_MAX = 7 * 24 * 3600           # the longest S3 will sign for
+STORAGE_CLASSES = ("STANDARD", "STANDARD_IA", "ONEZONE_IA", "INTELLIGENT_TIERING", "GLACIER_IR",
+                   "GLACIER", "DEEP_ARCHIVE", "REDUCED_REDUNDANCY")
 MB = 1024 * 1024
 
 COPY_LIMIT = 5 * 1024 ** 3      # largest object CopyObject takes
@@ -32,7 +36,7 @@ COPY_PART = 512 * 1024 ** 2
 class S3Backend(Backend):
     name = "s3"
     caps = Capabilities(copy=True, copy_overwrites=True, resume=False, rename=True, chmod=False, set_mtime=False,
-                        symlinks=False, atomic_replace=True)
+                        symlinks=False, atomic_replace=True, extra={"share": "required", "versions": True})
 
     def __init__(self, site):
         self.site = site
@@ -106,6 +110,11 @@ class S3Backend(Backend):
             return PermissionError(13, "Access denied", path)
         if code in ("InvalidAccessKeyId", "SignatureDoesNotMatch", "InvalidToken"):
             return BackendError("Login failed: check the access key and secret key.")
+        if code == "InvalidObjectState":
+            return BackendError("This object is archived: restore it from the archive in your provider's "
+                                "console first.")
+        if code == "InvalidStorageClass":
+            return BackendError("This provider doesn't have that storage class.")
         if code == "BucketAlreadyExists":
             return BackendError("That bucket name is taken (bucket names are global).")
         if e.__class__.__name__ in ("EndpointConnectionError", "ConnectTimeoutError", "ReadTimeoutError"):
@@ -143,7 +152,7 @@ class S3Backend(Backend):
                 if not name or name.endswith("/"):        # the folder marker itself
                     continue
                 out.append(Entry(name=name, path=f"/{bucket}/{o['Key']}", size=o.get("Size", 0),
-                                 mtime=o["LastModified"].timestamp()))
+                                 mtime=o["LastModified"].timestamp(), storage=o.get("StorageClass", "")))
             if not r.get("IsTruncated"):
                 break
             token = r.get("NextContinuationToken")
@@ -165,7 +174,8 @@ class S3Backend(Backend):
                 raise err from None
         try:
             h = self.client.head_object(Bucket=bucket, Key=key)
-            return Entry(name=name, path=path, size=h.get("ContentLength", 0), mtime=h["LastModified"].timestamp())
+            return Entry(name=name, path=path, size=h.get("ContentLength", 0), mtime=h["LastModified"].timestamp(),
+                         storage=h.get("StorageClass", "STANDARD"))
         except Exception as e:  # noqa: BLE001
             err = self._error(e, path)
             if not isinstance(err, FileNotFoundError):
@@ -243,14 +253,18 @@ class S3Backend(Backend):
         db, dk = self._split(dst)
         if not dk:
             raise BackendError("Choose a bucket first: files can't be stored at the top level")
-        source = {"Bucket": sb, "Key": sk}
-        head = self._call(self.client.head_object, src, Bucket=sb, Key=sk)
+        self._copy_object({"Bucket": sb, "Key": sk}, src, db, dk, dst, tick)
+
+    def _copy_object(self, source: dict, src: str, db: str, dk: str, dst: str, tick=None) -> None:
+        head = self._call(self.client.head_object, src, **source)
         size = head.get("ContentLength", 0)
+        # a copy starts as STANDARD unless told otherwise: keep the source's class
+        keep = {"StorageClass": head["StorageClass"]} if head.get("StorageClass") else {}
         if size <= COPY_LIMIT:
-            self._call(self.client.copy_object, src, Bucket=db, Key=dk, CopySource=source)
+            self._call(self.client.copy_object, src, Bucket=db, Key=dk, CopySource=source, **keep)
             return
         # CopyObject stops at 5 GB: copy bigger objects in ranges (the metadata doesn't come along by itself)
-        meta = {k: head[k] for k in ("ContentType", "Metadata") if head.get(k)}
+        meta = {k: head[k] for k in ("ContentType", "Metadata") if head.get(k)} | keep
         uid = self._call(self.client.create_multipart_upload, dst, Bucket=db, Key=dk, **meta)["UploadId"]
         part_size = max(COPY_PART, self._part_size(size))
         try:
@@ -269,6 +283,79 @@ class S3Backend(Backend):
             except Exception:  # noqa: BLE001
                 pass
             raise
+
+    # ------------------------------------------------------------ sharing and versions
+    def share_link(self, path: str, expires: int = 0) -> str:
+        bucket, key = self._split(path)
+        st = self.stat(path)
+        if st is None:
+            raise FileNotFoundError(2, "No such file", path)
+        if st.is_dir or not key:
+            raise BackendError("S3 can only share single files")
+        expires = expires or SHARE_DEFAULT
+        if not 0 < expires <= SHARE_MAX:
+            raise BackendError("An S3 link can last at most 7 days")
+        return self._call(self.client.generate_presigned_url, path, ClientMethod="get_object",
+                          Params={"Bucket": bucket, "Key": key}, ExpiresIn=expires)
+
+    def _version_pages(self, path: str, **kw):
+        while True:
+            r = self._call(self.client.list_object_versions, path, **kw)
+            yield r
+            if not r.get("IsTruncated"):
+                return
+            kw["KeyMarker"] = r.get("NextKeyMarker")
+            if r.get("NextVersionIdMarker"):
+                kw["VersionIdMarker"] = r["NextVersionIdMarker"]
+
+    def versions(self, path: str) -> list[Version]:
+        bucket, key = self._split(path)
+        if not key:
+            raise BackendError("Choose a file")
+        out = []
+        for r in self._version_pages(path, Bucket=bucket, Prefix=key):
+            for kind in ("Versions", "DeleteMarkers"):
+                out += [Version(v["VersionId"], v["LastModified"].timestamp(), v.get("Size", 0),
+                                v.get("IsLatest", False), kind == "DeleteMarkers")
+                        for v in r.get(kind, []) if v["Key"] == key]
+        out.sort(key=lambda v: (v.latest, v.mtime), reverse=True)
+        return out
+
+    def restore_version(self, path: str, version_id: str) -> None:
+        bucket, key = self._split(path)
+        status = self._call(self.client.get_bucket_versioning, path, Bucket=bucket).get("Status")
+        if status != "Enabled":
+            raise BackendError("Versioning isn't switched on for this bucket, so restoring could overwrite "
+                               "the current file for good. Download the old version instead.")
+        source = {"Bucket": bucket, "Key": key, "VersionId": version_id}
+        self._copy_object(source, path, bucket, key, path)
+
+    def download_version(self, path: str, version_id: str, fp: BinaryIO) -> None:
+        bucket, key = self._split(path)
+        body = self._call(self.client.get_object, path, Bucket=bucket, Key=key, VersionId=version_id)["Body"]
+        try:
+            while chunk := body.read(BLOCK):
+                fp.write(chunk)
+        finally:
+            body.close()
+
+    def deleted_files(self, path: str) -> list[Entry]:
+        bucket, key = self._split(path)
+        if not bucket:
+            raise BackendError("Open a bucket first")
+        prefix = key.rstrip("/") + "/" if key else ""
+        out = []
+        for r in self._version_pages(path, Bucket=bucket, Prefix=prefix, Delimiter="/"):
+            for m in r.get("DeleteMarkers", []):
+                name = m["Key"][len(prefix):]
+                if m.get("IsLatest") and name and not name.endswith("/"):
+                    out.append(Entry(name=name, path=f"/{bucket}/{m['Key']}", mtime=m["LastModified"].timestamp()))
+        return out
+
+    def _storage(self) -> dict:
+        """What new uploads are stored as (the site's choice; empty = the provider's default)."""
+        chosen = getattr(self.site, "s3_storage_class", "")
+        return {"StorageClass": chosen} if chosen else {}
 
     def checksum(self, path, algos=("sha256", "md5")):
         """S3's ETag is the MD5 of the content for objects uploaded in one part (not for
@@ -318,7 +405,7 @@ class S3Backend(Backend):
         from boto3.s3.transfer import TransferConfig
         cfg = TransferConfig(multipart_threshold=max(MULTIPART, size + 1), use_threads=False)
         try:
-            self.client.upload_fileobj(fp, bucket, key, Config=cfg,
+            self.client.upload_fileobj(fp, bucket, key, Config=cfg, ExtraArgs=self._storage() or None,
                                        Callback=(lambda n: progress(n)) if progress else None)
         except Cancelled:
             raise
@@ -371,6 +458,10 @@ class S3Backend(Backend):
         if not pending:
             return None, part_size, {}
         upload_id = pending[0]["UploadId"]
+        wanted = self._storage().get("StorageClass", "STANDARD")
+        if pending[0].get("StorageClass", wanted) != wanted:          # started as another class: redo
+            self._abort(bucket, key, upload_id)
+            return None, part_size, {}
         try:
             parts = self._parts(bucket, key, upload_id)
         except Exception:  # noqa: BLE001
@@ -416,7 +507,8 @@ class S3Backend(Backend):
         upload_id, part_size, etags = self._resume_point(fp, start, size, bucket, key, progress)
         try:
             if upload_id is None:
-                upload_id = self.client.create_multipart_upload(Bucket=bucket, Key=key)["UploadId"]
+                upload_id = self.client.create_multipart_upload(Bucket=bucket, Key=key,
+                                                                **self._storage())["UploadId"]
         except Exception as e:  # noqa: BLE001
             raise self._error(e, path) from None
         count = -(-size // part_size)

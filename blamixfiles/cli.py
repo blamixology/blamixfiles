@@ -367,12 +367,58 @@ def cmd_ls(a) -> int:
         entries = sorted(b.list(path), key=lambda e: (not e.is_dir, e.name.lower()))
         if a.json:
             print(json.dumps([{"name": e.name, "dir": e.is_dir, "size": e.size, "mtime": e.mtime,
-                               "perms": e.perms} for e in entries], indent=2))
+                               "perms": e.perms, **({"storage": e.storage} if e.storage else {})}
+                              for e in entries], indent=2))
         else:
             for e in entries:
                 when = time.strftime("%Y-%m-%d %H:%M", time.localtime(e.mtime)) if e.mtime else " " * 16
                 print(f"{e.perms or '':11} {e.size if not e.is_dir else '':>12}  {when}  "
-                      f"{e.name}{'/' if e.is_dir else ''}")
+                      f"{e.name}{'/' if e.is_dir else ''}"
+                      f"{'  [' + e.storage + ']' if e.storage not in ('', 'STANDARD') else ''}")
+    finally:
+        b.close()
+    return 0
+
+
+def cmd_share(a) -> int:
+    site, path = resolve(a.target)
+    b = connect(site)
+    try:
+        if not b.caps.extra.get("share"):
+            raise UsageError(f"{site.label} can't make share links")
+        url = b.share_link(path or b.home(), int(a.expires))
+    finally:
+        b.close()
+    print("Anyone who has this link can read the file.", file=sys.stderr)
+    print(url)
+    return 0
+
+
+def cmd_versions(a) -> int:
+    from .core.versions import save_version
+    site, path = resolve(a.target)
+    b = connect(site)
+    try:
+        if not b.caps.extra.get("versions"):
+            raise UsageError(f"{site.label} doesn't keep file versions")
+        path = path or b.home()
+        if a.deleted:
+            for e in b.deleted_files(path):
+                print(f"{time.strftime('%Y-%m-%d %H:%M', time.localtime(e.mtime))}  {e.path}")
+        elif a.restore:
+            b.restore_version(path, a.restore)
+            print(f"Restored {path}")
+        elif a.get:
+            version, dest = a.get
+            if os.path.isdir(dest):
+                dest = os.path.join(dest, b.basename(path))
+            save_version(b, path, version, dest)
+            print(f"Saved to {dest}")
+        else:
+            for v in b.versions(path):
+                print(f"{time.strftime('%Y-%m-%d %H:%M', time.localtime(v.mtime))}  "
+                      f"{'' if v.deleted else v.size:>12}  {v.id}"
+                      f"{'  current' if v.latest else ''}{'  (deleted)' if v.deleted else ''}")
     finally:
         b.close()
     return 0
@@ -472,6 +518,10 @@ def cmd_put(a) -> int:
     for src in a.sources:
         if not os.path.exists(src):
             raise UsageError(f"Not found: {src}")
+    if a.storage_class:
+        if site.protocol != "s3":
+            raise UsageError("--storage-class is for S3 sites")
+        site.s3_storage_class = a.storage_class.upper()     # for this run only
     b = connect(site)             # settle host key / password questions before the workers start
     path = path or b.home()
     b.close()
@@ -793,12 +843,13 @@ def cmd_deploy(a) -> int:
 
 # the sub-commands (the packaged app hands these to the command line instead of opening a window)
 COMMANDS = {"tui", "sites", "ls", "get", "put", "find", "du", "mkdir", "rm", "mv", "keygen", "copy-id", "sync",
-            "schedule", "watch", "profiles", "deploy", "import", "log", "diagnostics", "login"}
+            "schedule", "watch", "profiles", "deploy", "import", "log", "diagnostics", "login",
+            "share", "versions"}
 
 
 def _duration(text: str) -> float:
-    """'30m', '2h', '90s' or '0' -> seconds."""
-    units = {"s": 1, "m": 60, "h": 3600}
+    """'30m', '2h', '90s', '7d' or '0' -> seconds."""
+    units = {"s": 1, "m": 60, "h": 3600, "d": 86400}
     t = text.strip().lower()
     try:
         value = float(t) if t == "0" else float(t[:-1]) * units[t[-1]]
@@ -857,9 +908,23 @@ def main(argv: list[str] | None = None) -> None:
         p.add_argument("--verify", action="store_true", help="compare checksums after each file")
         _wait_argument(p)
         _links_argument(p)
+        if name == "put":
+            p.add_argument("--storage-class", metavar="CLASS", help="S3: store as STANDARD_IA, GLACIER, …")
         p.add_argument("-q", "--quiet", action="store_true")
         p.add_argument("--json", action="store_true", help="print the result as one JSON document")
         p.set_defaults(fn=fn)
+    p = sub.add_parser("share", help="make a link that lets anyone who has it read a file")
+    p.add_argument("target")
+    p.add_argument("--expires", type=_duration, default=0, metavar="TIME",
+                   help="how long it works: 30m, 2h, 7d (S3: 24h unless given, at most 7d)")
+    p.set_defaults(fn=cmd_share)
+    p = sub.add_parser("versions", help="list, fetch or restore stored file versions (S3 buckets with versioning)")
+    p.add_argument("target")
+    what = p.add_mutually_exclusive_group()
+    what.add_argument("--restore", metavar="ID", help="make this version current again")
+    what.add_argument("--get", nargs=2, metavar=("ID", "DEST"), help="save this version to a local file or folder")
+    what.add_argument("--deleted", action="store_true", help="list deleted files in this folder")
+    p.set_defaults(fn=cmd_versions)
     p = sub.add_parser("find", help="search a server folder (and below) by name, size or age")
     p.add_argument("target", help="<site>:/path or a URL")
     p.add_argument("--name", help='a wildcard pattern ("*.log") or part of the name')

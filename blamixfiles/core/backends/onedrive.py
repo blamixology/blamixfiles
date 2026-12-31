@@ -18,7 +18,7 @@ PIECE = 32 * 320 * 1024          # 10 MiB, a multiple of 320 KiB
 class OneDriveBackend(CloudBackend):
     name = "onedrive"
     caps = Capabilities(copy=True, resume=False, rename=True, chmod=False, set_mtime=True, symlinks=False,
-                        atomic_replace=True)
+                        atomic_replace=True, extra={"share": "optional"})
     api_env = "BLAMIXFILES_ONEDRIVE_API"
     api_default = "https://graph.microsoft.com/v1.0"
 
@@ -126,6 +126,18 @@ class OneDriveBackend(CloudBackend):
                 raise BackendError(f"OneDrive: the copy failed ({err.get('code') or err.get('message') or '?'})")
             time.sleep(delay)
             delay = min(2.0, delay * 1.5)
+
+    def share_link(self, path: str, expires: int = 0) -> str:
+        body = {"type": "view", "scope": "anonymous"}
+        if expires:
+            body["expirationDateTime"] = self.to_iso(time.time() + expires)
+        r = self.request("POST", self._item(path) + "/createLink", json=body).json()
+        url = (r.get("link") or {}).get("webUrl")
+        if not url:
+            raise BackendError("OneDrive gave no link for this")
+        if expires and not r.get("expirationDateTime"):          # never pass off a permanent link as limited
+            raise BackendError("OneDrive made a link but ignored the expiry: remove the sharing on onedrive.com")
+        return url
 
     # ---- data
     def download(self, path: str, fp, offset: int = 0, progress: ProgressFn | None = None) -> None:

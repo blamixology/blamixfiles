@@ -82,6 +82,11 @@ else changed the file meanwhile. On 2FA SSH servers you enter the code once; tra
   works directly in quick connect and the CLI, without importing it
 - **Terminals:** *Open SSH terminal here* opens a shell in the folder you're looking at; *Open in BlamixShell*
   hands the site to [BlamixShell](https://github.com/blamixology/blamixshell) 1.17+ (its saved server is reused)
+- **Share links:** *Copy share link…* for S3 (expires, at most 7 days), Dropbox, Google Drive, OneDrive and
+  Nextcloud. It asks first, because anyone with the link can read the file. Google Drive links don't expire, and
+  Dropbox expiry needs a paid account
+- **S3 extras:** choose the storage class of uploads; on buckets with versioning, restore or download older
+  versions and bring back deleted files
 - **Proxies:** SOCKS5 or HTTP (CONNECT) per site, with a login kept in the vault, or this computer's proxy
   setting; works for SSH, FTP/FTPS, WebDAV, S3 and the cloud drives. SMB can't use one. A site with a proxy
   never connects around it
@@ -216,6 +221,8 @@ blamixfiles import blamixshell                                  # asks for the B
 blamixfiles import putty                                        # PuTTY's saved sessions
 blamixfiles import ssh                                          # ~/.ssh/config
 blamixfiles ls web:/var/www                                     # "web" = a Host in ~/.ssh/config
+blamixfiles share myS3:/bucket/report.pdf --expires 2d          # prints a link anyone can open
+blamixfiles versions myS3:/bucket/report.pdf                    # then --restore ID, or --get ID folder
 ```
 
 Saved sites come from the vault (`BLAMIXFILES_VAULT_PASSWORD`, the OS keychain if you enabled it in the app, or a prompt).

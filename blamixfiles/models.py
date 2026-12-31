@@ -44,6 +44,7 @@ class Site:
     tls_verify: bool = True           # FTPS: verify the server certificate
     tls_pinned: str = ""              # FTPS/WebDAVS: sha256 of a self-signed cert the user trusted
     s3_region: str = ""               # S3: region (empty = us-east-1 / provider default)
+    s3_storage_class: str = ""        # S3: what uploads are stored as (empty = provider default)
     jump_id: str = ""                 # SFTP/SCP: id of another saved site used as a jump host
     proxy: str = ""                   # "" | "system" | socks5://host:port | http://host:port
     proxy_user: str = ""

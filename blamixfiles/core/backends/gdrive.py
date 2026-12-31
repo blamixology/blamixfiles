@@ -23,7 +23,7 @@ def _q(name: str) -> str:
 class GDriveBackend(CloudBackend):
     name = "gdrive"
     caps = Capabilities(copy=True, resume=False, rename=True, chmod=False, set_mtime=True, symlinks=False,
-                        atomic_replace=False)
+                        atomic_replace=False, extra={"share": "never"})
     api_env = "BLAMIXFILES_GDRIVE_API"
     api_default = "https://www.googleapis.com"
 
@@ -164,6 +164,16 @@ class GDriveBackend(CloudBackend):
             body["modifiedTime"] = m["modifiedTime"]
         self.ids[self.normalize(dst)] = self.request("POST", f"/drive/v3/files/{m['id']}/copy",
                                                      params={"fields": FIELDS}, json=body).json()
+
+    def share_link(self, path: str, expires: int = 0) -> str:
+        if expires:
+            raise BackendError("Google Drive can't make a link to anyone that expires")
+        m = self._need(path)
+        self.request("POST", f"/drive/v3/files/{m['id']}/permissions", json={"type": "anyone", "role": "reader"})
+        url = self.request("GET", f"/drive/v3/files/{m['id']}", params={"fields": "webViewLink"}).json()
+        if not url.get("webViewLink"):
+            raise BackendError("Google Drive gave no link for this")
+        return url["webViewLink"]
 
     # ---- data
     def download(self, path: str, fp, offset: int = 0, progress: ProgressFn | None = None) -> None:

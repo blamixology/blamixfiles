@@ -38,12 +38,23 @@ class Entry:
     owner: str = ""
     is_link: bool = False
     link_target: str = ""
+    storage: str = ""             # object storage: the storage class
 
     @property
     def perms(self) -> str:
         if self.mode is None:
             return ""
         return statmod.filemode(self.mode)
+
+
+@dataclass
+class Version:
+    """One stored version of a file (backends with caps.extra["versions"])."""
+    id: str
+    mtime: float
+    size: int = 0
+    latest: bool = False
+    deleted: bool = False         # a "delete marker": the file was deleted at this time
 
 
 @dataclass
@@ -181,6 +192,27 @@ class Backend:
     def command(self, line: str):
         """Start a shell command on the server and return its SSH channel (where caps.extra["tar"])."""
         raise BackendError("This server doesn't run commands")
+
+    def share_link(self, path: str, expires: int = 0) -> str:
+        """A link that lets anyone who has it read `path`. caps.extra["share"] says how long it can
+        live: "required" (always expires), "optional" or "never". `expires` is in seconds from now
+        (0 = the default); a lifetime that can't be honoured raises instead of being dropped."""
+        raise BackendError("This server can't make share links")
+
+    def versions(self, path: str) -> list[Version]:
+        """Stored versions of a file, newest first (where caps.extra["versions"])."""
+        raise BackendError("This server doesn't keep file versions")
+
+    def restore_version(self, path: str, version_id: str) -> None:
+        """Make an old version the current one again, without destroying any version."""
+        raise BackendError("This server doesn't keep file versions")
+
+    def download_version(self, path: str, version_id: str, fp: BinaryIO) -> None:
+        raise BackendError("This server doesn't keep file versions")
+
+    def deleted_files(self, path: str) -> list[Entry]:
+        """Files in a folder that were deleted but still have old versions."""
+        raise BackendError("This server doesn't keep file versions")
 
     def checksum(self, path: str, algos: tuple[str, ...] = ("sha256", "md5")) -> tuple[str, str] | None:
         """(algo, hex digest) computed on the server, or None if it can't."""

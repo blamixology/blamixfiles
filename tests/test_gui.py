@@ -958,3 +958,32 @@ def test_site_dialog_proxy_fields(app):
     dlg.proxy_kind.setCurrentIndex(0)
     s = dlg._collect()
     assert (s.proxy, s.proxy_user, s.proxy_password) == ("", "", "")
+
+
+def test_versions_window_and_share_confirmation(app, monkeypatch):
+    from types import SimpleNamespace
+
+    from PySide6.QtWidgets import QInputDialog, QMessageBox, QWidget
+
+    from blamixfiles.core.vfs import Version
+    from blamixfiles.ui import share
+
+    calls = []
+    backend = SimpleNamespace(caps=SimpleNamespace(extra={"share": "required"}),
+                              share_link=lambda *a: calls.append(a) or "https://x",
+                              versions=lambda p: [Version("2", 2000.0, 5, latest=True), Version("1", 1000.0, 3)])
+    pane = QWidget()
+    pane.session = SimpleNamespace(backend=backend, run=lambda fn, ok, err: ok(fn(backend)))
+    pane.refresh = pane._error = lambda *a: None
+
+    dlg = share.VersionsDialog(pane, "/b/f", "f")
+    assert dlg.list.topLevelItemCount() == 2 and not dlg.restore_btn.isEnabled()
+    dlg.list.setCurrentItem(dlg.list.topLevelItem(0))
+    assert not dlg.restore_btn.isEnabled() and dlg.save_btn.isEnabled()      # current: nothing to restore
+    dlg.list.setCurrentItem(dlg.list.topLevelItem(1))
+    assert dlg.restore_btn.isEnabled()
+
+    monkeypatch.setattr(QInputDialog, "getItem", staticmethod(lambda *a, **k: ("1 day", True)))
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.No))
+    share.share(pane, SimpleNamespace(path="/b/f", name="f"))
+    assert calls == []                                                       # no link without a yes
