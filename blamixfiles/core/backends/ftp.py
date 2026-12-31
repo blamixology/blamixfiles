@@ -376,7 +376,7 @@ class FTPBackend(Backend):
                 kind = facts.get("type", "").lower()
                 return Entry(name=self.basename(path), path=path, is_dir=kind in ("dir", "cdir"),
                              size=int(facts.get("size", 0) or 0),
-                             mtime=_mlsd_time(facts.get("modify", "")))
+                             mtime=_mlsd_time(facts.get("modify", "")), is_link="link" in kind)
         try:
             return super().stat(path)
         except ftplib.error_perm as e:

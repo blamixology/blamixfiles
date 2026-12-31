@@ -1,7 +1,7 @@
 """The transfer queue panel at the bottom of the window."""
 from __future__ import annotations
 
-from PySide6.QtCore import QRect, Qt, Signal
+from PySide6.QtCore import QRect, Qt, QTimer, Signal
 from PySide6.QtGui import QActionGroup, QColor, QPainter
 from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QHeaderView, QLabel, QMenu, QPushButton,
                                QStyledItemDelegate, QToolButton, QTreeWidget, QTreeWidgetItem,
@@ -97,6 +97,8 @@ class QueueView(QWidget):
         self.tree = QTreeWidget()
         self.tree.setAccessibleName("Transfer queue")
         self.tree.setObjectName("Files")
+        self._summary_timer = QTimer(self, singleShot=True, interval=200)
+        self._summary_timer.timeout.connect(self._update_summary)
         self.tree.setRootIsDecorated(False)
         self.tree.setUniformRowHeights(True)
         self.tree.setHeaderLabels(["File", "Direction", "Size", "Progress", "Speed", "Status"])
@@ -255,7 +257,8 @@ class QueueView(QWidget):
         it.setToolTip(5, status)
         it.setForeground(5, QColor(status_color(job.status, C["text"])))
         self.tree.viewport().update()
-        self._update_summary()
+        if not self._summary_timer.isActive():      # the totals walk every job: not on every change
+            self._summary_timer.start()
 
     def _update_summary(self) -> None:
         jobs = self.engine.jobs

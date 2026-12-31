@@ -10,6 +10,7 @@ connection, so 2FA sites don't prompt again for every worker.
 """
 from __future__ import annotations
 
+import heapq
 import itertools
 import os
 import shutil
@@ -42,6 +43,7 @@ _ids = itertools.count(1)
 # an existing file this much older than the source is an older version, not the start of it
 # (generous: FTP listings only give minutes)
 STALE_AFTER = 90.0
+LISTING_GOOD_FOR = 600.0      # how long a folder listing answers "is the file there already?"
 
 _WIN_BAD = set('<>:"|?*')
 _WIN_RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
@@ -87,6 +89,9 @@ class Job:
     dst_site: object = None       # relay (server -> server) jobs: where the copy goes
     partial: bool = False         # an earlier attempt may have left a part file to continue
     waiting: bool = False         # queued until the server can be reached again
+    order: tuple = ()             # place in the queue (the engine sets it)
+    seen: Entry | None = None     # the target as listed when its folder was queued…
+    seen_at: float = 0.0          # …and when (0 = not known: ask the server)
 
     @property
     def name(self) -> str:
@@ -115,6 +120,13 @@ class TransferLog:
     def __init__(self, path):
         self.path = path
         self._lock = threading.Lock()
+        self._file = None             # open while transfers run: reopening per line was slow
+
+    def close(self) -> None:
+        with self._lock:
+            if self._file is not None:
+                self._file.close()
+                self._file = None
 
     def add(self, job: Job) -> None:
         secs = (job.finished or time.time()) - job.started if job.started else 0.0
@@ -125,10 +137,18 @@ class TransferLog:
         try:
             with self._lock:
                 p = os.fspath(self.path)
-                if os.path.exists(p) and os.path.getsize(p) > self.MAX_BYTES:
-                    os.replace(p, p + ".1")
-                with open(p, "a", encoding="utf-8") as f:
-                    f.write(line)
+                if self._file is None:
+                    self._file = open(p, "a", encoding="utf-8")   # noqa: SIM115 (closed by close())
+                if self._file.tell() > self.MAX_BYTES:
+                    self._file.close()
+                    self._file = None
+                    try:
+                        os.replace(p, p + ".1")
+                    except OSError:
+                        pass                                      # in use elsewhere: rotate later
+                    self._file = open(p, "a", encoding="utf-8")   # noqa: SIM115
+                self._file.write(line)
+                self._file.flush()
         except OSError:
             pass                                       # a log that can't be written never stops a transfer
 
@@ -169,6 +189,10 @@ class TransferEngine:
         self.store = store
         self.wait_online = wait_online
         self._outages: dict[str, _Outage] = {}
+        # waiting jobs per site, first in line on top, so picking the next one doesn't walk the queue
+        self._ready: dict[str, list[tuple[tuple, int, Job]]] = {}
+        self._top = itertools.count()
+        self._reorder = False         # jobs were moved or put back: rebuild _ready
         self.verify = verify          # compare checksums after each file (when the server can)
         self.limits = {"upload": TokenBucket(limit_up), "download": TokenBucket(limit_down)}
         self._site_buckets: dict[tuple[str, str], TokenBucket] = {}
@@ -237,6 +261,7 @@ class TransferEngine:
                 return
             self.jobs.pop(i)
             self.jobs.insert(target, job)
+            self._reorder = True
             self._cv.notify_all()
 
     def add(self, jobs: list[Job]) -> list[Job]:
@@ -261,6 +286,7 @@ class TransferEngine:
                 if (job_id is None or j.id == job_id) and j.status in (FAILED, CANCELLED):
                     j.status, j.error, j.cancel_flag, j.attempts = QUEUED, "", False, 0
                     self._outages.pop(j.site.id, None)     # asked for by hand: try now
+                    self._reorder = True
                     self._emit(j, force=True)
             self._cv.notify_all()
 
@@ -309,7 +335,7 @@ class TransferEngine:
         """Block until the queue is empty (CLI). Returns False on timeout."""
         end = None if timeout is None else time.time() + timeout
         with self._cv:
-            while any(j.status in (QUEUED, RUNNING) for j in self.jobs):
+            while self._busy():
                 left = None if end is None else end - time.time()
                 if left is not None and left <= 0:
                     return False
@@ -323,6 +349,8 @@ class TransferEngine:
                 if j.status not in FINISHED:
                     j.cancel_flag = True
             self._cv.notify_all()
+        if self.log is not None:
+            self.log.close()
 
     # ------------------------------------------------------------ internals
     def _add(self, jobs: list[Job], after: Job | None = None) -> None:
@@ -334,18 +362,55 @@ class TransferEngine:
             if after is not None and after in self.jobs:
                 i = self.jobs.index(after) + 1
                 self.jobs[i:i] = jobs
+                for n, j in enumerate(jobs):
+                    j.order = after.order + (n,)
             else:
                 self.jobs.extend(jobs)
+                for j in jobs:
+                    j.order = (next(self._top),)
             for j in jobs:
-                self._emit(j, force=True)
+                if j.status == QUEUED:
+                    heapq.heappush(self._ready.setdefault(j.site.id, []), (j.order, j.id, j))
+            if self.store is not None:
+                try:
+                    self.store.sync_many(jobs)
+                except Exception:
+                    pass
+            for j in jobs:
+                self._emit(j, force=True, save=False)
             self._cv.notify_all()
 
-    def _emit(self, job: Job, force: bool = False) -> None:
+    def _rebuild(self) -> None:
+        self._ready = {}
+        for i, j in enumerate(self.jobs):
+            j.order = (i,)
+            if j.status == QUEUED:          # in order already, so each list is a valid heap
+                self._ready.setdefault(j.site.id, []).append((j.order, j.id, j))
+        self._top = itertools.count(len(self.jobs))
+        self._reorder = False
+
+    def _heads(self):
+        """The first waiting job of each site."""
+        if self._reorder:
+            self._rebuild()
+        for sid in list(self._ready):
+            heap = self._ready[sid]
+            while heap and heap[0][2].status != QUEUED:       # started or cancelled meanwhile
+                heapq.heappop(heap)
+            if heap:
+                yield heap[0][2]
+            else:
+                del self._ready[sid]
+
+    def _busy(self) -> bool:
+        return any(self._running_per_site.values()) or next(self._heads(), None) is not None
+
+    def _emit(self, job: Job, force: bool = False, save: bool = True) -> None:
         now = time.monotonic()
         if not force and now - self._last_emit.get(job.id, 0) < 0.1:
             return
         self._last_emit[job.id] = now
-        if force and self.store is not None:
+        if force and save and self.store is not None:
             try:
                 self.store.sync(job)
             except Exception:
@@ -372,18 +437,18 @@ class TransferEngine:
         return bucket
 
     def _next_job(self) -> Job | None:
-        for j in self.jobs:
-            if j.status != QUEUED:
-                continue
+        best = None
+        for j in self._heads():
             sid = j.site.id
             outage = self._outages.get(sid)
             if outage is not None:             # one transfer at a time tries whether the server is back
-                if time.monotonic() >= outage.next_try and not self._running_per_site.get(sid, 0):
-                    return j
+                if time.monotonic() < outage.next_try or self._running_per_site.get(sid, 0):
+                    continue
+            elif self._running_per_site.get(sid, 0) >= max(1, getattr(j.site, "parallel", 3)):
                 continue
-            if self._running_per_site.get(sid, 0) < max(1, getattr(j.site, "parallel", 3)):
-                return j
-        return None
+            if best is None or j.order < best.order:
+                best = j
+        return best
 
     def _worker(self) -> None:
         conns: dict[str, Backend] = {}
@@ -409,9 +474,11 @@ class TransferEngine:
                             self._outages.pop(job.site.id, None)
                         if job.status in FINISHED:
                             job.finished = time.time()
-                        if self._batch_policy and not any(j.status in (QUEUED, RUNNING) for j in self.jobs):
-                            self._batch_policy = ""      # the batch is done: the next one asks again
                         self._emit(job, force=True)
+                        if not self._busy():
+                            self._batch_policy = ""      # the batch is done: the next one asks again
+                            if self.log is not None:
+                                self.log.close()
                         self._cv.notify_all()
         finally:
             for b in conns.values():
@@ -501,6 +568,7 @@ class TransferEngine:
             outage.next_try = min(outage.next_try, outage.since + self.wait_online)
             if now - outage.since < self.wait_online:
                 job.status, job.waiting, job.attempts, job.started = QUEUED, True, 0, 0.0
+                self._reorder = True
                 job.error = f"Waiting for the server: {why}"
                 return
             del self._outages[sid]
@@ -517,6 +585,7 @@ class TransferEngine:
         children: list[Job] = []
         if job.kind == "upload":
             b.makedirs(job.dst)
+            there = self._listing(b, job.dst)
             with os.scandir(job.src) as it:
                 for d in sorted(it, key=lambda x: (not x.is_dir(), x.name.lower())):
                     if is_part(d.name):
@@ -525,9 +594,12 @@ class TransferEngine:
                         st = d.stat()
                     except OSError:
                         continue
-                    children.append(Job("upload", job.site, d.path, b.join(job.dst, d.name),
-                                        is_dir=d.is_dir(), size=0 if d.is_dir() else st.st_size,
-                                        mtime=st.st_mtime, policy=job.policy))
+                    child = Job("upload", job.site, d.path, b.join(job.dst, d.name),
+                                is_dir=d.is_dir(), size=0 if d.is_dir() else st.st_size,
+                                mtime=st.st_mtime, policy=job.policy)
+                    if there is not None and not child.is_dir:
+                        self._remember(child, d.name, there)
+                    children.append(child)
         else:
             os.makedirs(job.dst, exist_ok=True)
             for e in sorted(b.list(job.src), key=lambda x: (not x.is_dir, x.name.lower())):
@@ -544,6 +616,26 @@ class TransferEngine:
         job.status = DONE
         if children:
             self._add(children, after=job)
+
+    @staticmethod
+    def _listing(b: Backend, folder: str) -> tuple[dict[str, Entry], set[str]] | None:
+        try:
+            entries = b.list(folder)
+        except Cancelled:
+            raise
+        except Exception:  # noqa: BLE001 (each file then asks for itself)
+            return None
+        return {e.name: e for e in entries}, {e.name.casefold() for e in entries}
+
+    @staticmethod
+    def _remember(job: Job, name: str, there: tuple[dict[str, Entry], set[str]]) -> None:
+        exact, folded = there
+        entry = exact.get(name)
+        # not proof of absence: hidden files some servers leave out, and names that differ only
+        # in case (the same file on a case-insensitive disk)
+        if entry is None and (name.startswith(".") or name.casefold() in folded):
+            return
+        job.seen, job.seen_at = entry, time.monotonic()
 
     # ---- server -> server
     def _expand_relay(self, job: Job, src: Backend, dst: Backend) -> None:
@@ -671,7 +763,12 @@ class TransferEngine:
             if parent not in ("", "/") and b.stat(parent) is None:
                 b.makedirs(parent)
         job.size, job.mtime = st.st_size, st.st_mtime
-        existing = b.stat(job.dst)
+        seen, seen_at, job.seen, job.seen_at = job.seen, job.seen_at, None, 0.0
+        if (seen_at and time.monotonic() - seen_at < LISTING_GOOD_FOR and not job.partial
+                and not (seen is not None and seen.is_link)):
+            existing = seen
+        else:
+            existing = b.stat(job.dst)
         part = ""
         # backends whose uploads are all-or-nothing need no part file; a link is written through
         if b.caps.partial_uploads and b.caps.rename and not (existing is not None and existing.is_link):

@@ -110,6 +110,8 @@ else changed the file meanwhile. On 2FA SSH servers you enter the code once; tra
 - **Server to server:** right-click → *Copy to another server…* (or to another folder on the same one)
 - **Speed limits** for all transfers and per server, and a plain-text **transfer log**
   (View → Transfer log…, `blamixfiles log`)
+- **Large queues:** tens of thousands of small files don't slow the queue itself down (folder uploads list each
+  target folder once instead of asking about every file)
 - **Checksums:** optionally verify every transfer (SHA-256/MD5 on the server via `sha256sum`, FTP `HASH`,
   or the S3 ETag)
 - **Big files resume:** S3 multipart and Nextcloud chunked uploads pick up where they stopped, even

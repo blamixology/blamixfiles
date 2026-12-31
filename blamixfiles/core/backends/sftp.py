@@ -91,13 +91,21 @@ class SFTPBackend(Backend):
 
     def stat(self, path: str) -> Entry | None:
         try:
-            a = self.sftp.stat(path)
+            a = self.sftp.lstat(path)
+            link = statmod.S_ISLNK(a.st_mode or 0)
+            if link:                              # describe what it points at, and say it's a link
+                try:
+                    a = self.sftp.stat(path)
+                except FileNotFoundError:
+                    pass                          # dangling: the link itself
         except IOError as e:
             if getattr(e, "errno", None) == errno.ENOENT or isinstance(e, FileNotFoundError):
                 return None
             raise
         a.filename = self.basename(path)
-        return self._entry(self.parent(path), a)
+        entry = self._entry(self.parent(path), a)
+        entry.is_link = entry.is_link or link
+        return entry
 
     def mkdir(self, path: str) -> None:
         self.sftp.mkdir(path)

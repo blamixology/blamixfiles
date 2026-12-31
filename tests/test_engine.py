@@ -616,3 +616,84 @@ def test_network_errors_wrapped_by_a_backend_are_recognised():
     assert is_unreachable(wrapped(ValueError("Failed to connect to 'nas:445'")))
     assert not is_unreachable(wrapped(PermissionError()))
     assert not is_unreachable(BackendError("Folder not found"))
+
+
+# ------------------------------------------------------------------ large queues
+def test_queue_order_with_folders_moves_and_retries(tmp_path):
+    """Folder contents run right after their folder; moving and retrying still work."""
+    src = tmp_path / "src"
+    (src / "d").mkdir(parents=True)
+    for n in ("a", "b"):
+        (src / "d" / n).write_text(n)
+    (src / "z").write_text("z")
+    (tmp_path / "out").mkdir()
+    ran = []
+    eng = E.TransferEngine(lambda s: LocalBackend(), workers=1,
+                           on_change=lambda j: j.status == E.RUNNING and j.name not in ran and ran.append(j.name))
+    eng.set_paused(True)
+    site = Site(host="x", parallel=1)
+    out = str(tmp_path / "out")
+    eng.upload(site, str(src / "d"), out)
+    z = eng.upload(site, str(src / "z"), out)
+    eng.set_paused(False)
+    assert eng.wait(20)
+    assert ran == ["d", "a", "b", "z"]
+
+    ran.clear()
+    eng.set_paused(True)
+    jobs = [eng.upload(site, str(src / "d" / "a"), out), eng.upload(site, str(src / "z"), out)]
+    eng.move(jobs[1].id, "top")
+    eng.cancel(jobs[0].id)
+    eng.retry(jobs[0].id)
+    eng.retry(z.id)                                    # done: stays done
+    eng.set_paused(False)
+    assert eng.wait(20)
+    assert ran == ["z", "a"] and all(j.status == E.DONE for j in eng.jobs)
+    eng.shutdown()
+
+
+def test_folder_upload_lists_once_and_still_sees_existing_files(tmp_path):
+    src = tmp_path / "src" / "d"
+    src.mkdir(parents=True)
+    out = tmp_path / "out"
+    (out / "d").mkdir(parents=True)
+    for n in ("old", "new", "Case"):
+        (src / n).write_text("mine")
+    (out / "d" / "old").write_text("theirs")
+    (out / "d" / "case").write_text("theirs")
+    asked = []
+
+    class Counting(LocalBackend):
+        def stat(self, path):
+            asked.append(os.path.basename(path))
+            return super().stat(path)
+    eng = E.TransferEngine(lambda s: Counting(), workers=1, policy="skip")
+    eng.upload(Site(host="x"), str(src), str(out))
+    assert eng.wait(20)
+    assert "old" not in asked and "new" not in asked     # answered by the listing
+    assert "Case" in asked                               # differs only in case: the server decides
+    assert (out / "d" / "old").read_text() == "theirs" and (out / "d" / "new").read_text() == "mine"
+    eng.shutdown()
+
+
+def test_sftp_stat_says_when_something_is_a_link():
+    import stat as st
+
+    from paramiko import SFTPAttributes
+
+    from blamixfiles.core.backends.sftp import SFTPBackend
+
+    def attrs(mode):
+        a = SFTPAttributes()
+        a.st_mode, a.st_size, a.st_mtime = mode, 5, 0
+        return a
+
+    class Fake:
+        def lstat(self, p):
+            return attrs(st.S_IFLNK | 0o777) if p == "/link" else attrs(st.S_IFREG | 0o644)
+
+        def stat(self, p):
+            return attrs(st.S_IFREG | 0o644)
+    b = SFTPBackend(Site(host="x"))
+    b.sftp = Fake()
+    assert b.stat("/link").is_link and not b.stat("/plain").is_link

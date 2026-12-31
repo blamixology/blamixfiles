@@ -95,8 +95,18 @@ Read from the code, not reproduced as failures unless stated.
 | R1 | ✅ | **Partial files.** Downloads, and uploads over SFTP, SCP, FTP and SMB, go to `<name>.<tag>.blamixfiles-part` next to the target and are renamed when complete. The tag comes from the source's size and time, so a changed source starts over (no sidecar file). S3, WebDAV and the cloud drives upload straight to the target; server-to-server copies too (see T2). Sync, watch and folder transfers skip part files (findings 1, 2). | M | test: kill a download midway, the final name doesn't exist; change the source, resume starts over; unchanged source resumes at the offset |
 | R2 | ✅ | **Deletes last.** `sync.apply` returns the delete actions instead of running them; the caller runs them only when every queued transfer of that plan is done, and skips them with a clear message when one failed. Same in the app, the CLI and scheduled runs (finding 3). | S | test: a plan with a failing upload deletes nothing; a clean plan deletes after the last transfer |
 | R3 | ✅ | **Wait for the connection.** After the quick retries, a job whose error is a connection error goes to a "waiting for the server" state: the engine probes the site with growing pauses (up to 5 min, total limit configurable, default 1 h) and resumes. Never for login or permission errors, as today. CLI: `--wait-online 30m`. | M | test with the in-process SFTP server: stop it mid-queue, start it 20 s later, the queue finishes with no failed job |
-| R4 | ⬜ | **Large queues.** First a benchmark: `tests/bench_queue.py` uploads 20,000 one-kilobyte files to the local test server and prints time per phase. Then fix what it shows: per-site ready queues instead of scanning `jobs`, a running counter instead of `any(...)`, one listing per target folder instead of a `stat` per file. | M | benchmark numbers before and after in this file |
+| R4 | ✅ | **Large queues.** First a benchmark: `tests/bench_queue.py` uploads 20,000 one-kilobyte files to the local test server and prints time per phase. Then fix what it shows: per-site ready queues instead of scanning `jobs`, a running counter instead of `any(...)`, one listing per target folder instead of a `stat` per file. | M | benchmark numbers before and after in this file |
 | R5 | ⬜ | **Symlinks.** One setting per transfer and per sync profile: skip, follow (today), or recreate where `caps.symlinks`. Loop guard on local folder links (finding 9). | S | test: a local loop uploads once and ends; a link survives an SFTP round trip in "recreate" |
+
+R4 numbers (`python tests/bench_queue.py`, this Windows PC, 4 workers, 1 KB files, saved queue and transfer log on):
+
+| Run | Before | After |
+|-----|--------|-------|
+| 20,000 files, no-op server (engine cost only) | 147.3 s (136 files/s) | 12.7 s (1578 files/s) |
+| 20,000 files, in-process SFTP server | 167.5 s (119 files/s) | 48.6 s (412 files/s) |
+| 2,000 files, no-op server with 20 ms per request | 62.4 s (32 files/s) | 46.6 s (43 files/s) |
+
+The largest cost was not the job scan but the saved queue: one disk flush per status change (125 of 147 s).
 
 ### Phase T: speed
 
