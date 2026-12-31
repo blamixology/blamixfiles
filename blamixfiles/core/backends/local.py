@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 from .. import archive
-from ..vfs import BackendError, Backend, Capabilities, Entry, ProgressFn
+from ..vfs import BackendError, Backend, Capabilities, Entry, ProgressFn, is_junction
 
 CHUNK = 256 * 1024
 IS_WIN = sys.platform == "win32"
@@ -118,7 +118,10 @@ class LocalBackend(Backend):
         os.rmdir(path)
 
     def remove_tree(self, path: str, progress=None) -> None:   # (one call: progress comes per item from the caller)
-        shutil.rmtree(path)
+        if is_junction(path):
+            os.rmdir(path)                  # the junction itself; what it points to stays
+        else:
+            shutil.rmtree(path)
 
     def copy(self, src: str, dst: str, tick=None) -> None:
         with open(src, "rb") as a, open(dst, "wb") as b:

@@ -6,6 +6,8 @@ what isn't supported: chmod on FTP-without-SITE, rename on SCP, …).
 """
 from __future__ import annotations
 
+import os
+import stat
 import io
 import posixpath
 import stat as statmod
@@ -72,6 +74,16 @@ class Capabilities:
     # extra["stream_upload"]: upload() only reads the data front to back, so a server-to-server copy
     # can feed it straight from the download. Without it (size or seek needed) a temp file is used.
     extra: dict = field(default_factory=dict)
+
+
+def is_junction(path: str) -> bool:
+    """A Windows folder junction (or mounted volume): a way into another folder, not a folder of its
+    own. Told by the reparse tag, so that cloud folders (also reparse points) don't count."""
+    try:
+        tag = getattr(os.lstat(path), "st_reparse_tag", 0)
+    except OSError:
+        return False
+    return tag != 0 and tag == getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", None)
 
 
 def parse_df(out: str) -> tuple[int, int] | None:

@@ -17,7 +17,7 @@ from blamixfiles.core.backends.gdrive import GDriveBackend
 from blamixfiles.core.backends.local import LocalBackend
 from blamixfiles.core.backends.onedrive import OneDriveBackend
 from blamixfiles.core.backends.webdav import WebDAVBackend
-from blamixfiles.core.vfs import parse_df
+from blamixfiles.core.vfs import is_junction, parse_df
 from blamixfiles.models import Site
 
 SIZES = {"a.bin": 5000, "logs/x.log": 70_000, "logs/old/y.log": 30_000, "logs/old/z": 1, "empty/.keep": 0}
@@ -77,6 +77,18 @@ def test_sizes_match_on_an_sftp_server(tmp_path):
         finally:
             b.close()
     assert sum(os.path.getsize(os.path.join(d, f)) for d, _s, fs in os.walk(root) for f in fs) == sum(SIZES.values())
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="junctions are a Windows thing")
+def test_deleting_a_junction_leaves_its_target(tmp_path):
+    target = tmp_path / "target"
+    target.mkdir()
+    (target / "keep").write_text("x")
+    link = tmp_path / "j"
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], check=True, capture_output=True)
+    assert is_junction(str(link)) and not is_junction(str(target)) and not is_junction(str(tmp_path / "none"))
+    LocalBackend().remove_tree(str(link))
+    assert not os.path.lexists(link) and (target / "keep").exists()
 
 
 def test_free_space_answers():

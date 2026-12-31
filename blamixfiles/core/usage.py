@@ -5,13 +5,12 @@ and Windows junctions are listed but never followed.
 """
 from __future__ import annotations
 
-import os
 from collections import deque
 from dataclasses import dataclass, field
 from typing import Callable
 
 from .search import Usage
-from .vfs import Backend
+from .vfs import Backend, is_junction
 
 
 @dataclass(eq=False)
@@ -43,13 +42,6 @@ class Node:
         self.parent = None
 
 
-def _junction(path: str) -> bool:
-    try:
-        return bool(getattr(os.lstat(path), "st_file_attributes", 0) & 0x400)
-    except OSError:
-        return False
-
-
 def scan(b: Backend, root: str, should_stop: Callable[[], bool] = lambda: False,
          on_progress: Callable[[Usage], None] | None = None) -> Node:
     """The whole tree under `root`. Stopped early, it returns what was counted so far."""
@@ -69,7 +61,7 @@ def scan(b: Backend, root: str, should_stop: Callable[[], bool] = lambda: False,
             continue
         for e in entries:
             child = Node(e.name, e.path, e.is_dir, e.is_link, parent=node)
-            if b.is_local and e.is_dir and not e.is_link and _junction(e.path):
+            if b.is_local and e.is_dir and not e.is_link and is_junction(e.path):
                 child.is_link = child.is_junction = True
             node.children.append(child)
             if not child.is_dir:

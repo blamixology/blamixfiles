@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from typing import BinaryIO, Callable
 
 from .partial import PART_SUFFIX
-from .vfs import BackendError, Cancelled
+from .vfs import BackendError, Cancelled, is_junction
 
 SUFFIXES = {".zip": "zip", ".tar": "tar", ".tar.gz": "tar", ".tgz": "tar", ".tar.bz2": "tar",
             ".tbz2": "tar", ".tar.xz": "tar", ".txz": "tar", ".7z": "7z"}
@@ -352,14 +352,14 @@ def compress(sources: list[str], target: str, fmt: str = "zip", progress: Progre
                 if p in skip:
                     continue
                 yield p, os.path.relpath(p, base).replace(os.sep, "/")
-                if os.path.isdir(p) and not os.path.islink(p) and not _junction(p):
+                if os.path.isdir(p) and not os.path.islink(p) and not is_junction(p):
                     todo.extend(os.path.join(p, n) for n in sorted(os.listdir(p), reverse=True))
     try:
         with open(staging, "wb") as out:
             if fmt == "zip":
                 with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, strict_timestamps=False) as z:
                     for p, name in walk():
-                        if os.path.islink(p) or _junction(p):
+                        if os.path.islink(p) or is_junction(p):
                             continue
                         if os.path.isdir(p):
                             z.write(p, name)
@@ -386,10 +386,3 @@ def compress(sources: list[str], target: str, fmt: str = "zip", progress: Progre
         except OSError:
             pass
         raise
-
-
-def _junction(path: str) -> bool:
-    try:
-        return bool(getattr(os.lstat(path), "st_file_attributes", 0) & 0x400)
-    except OSError:
-        return False

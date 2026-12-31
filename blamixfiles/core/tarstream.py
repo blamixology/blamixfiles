@@ -22,7 +22,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 from .partial import PART_SUFFIX, is_part, part_name
-from .vfs import Backend, BackendError, Cancelled
+from .vfs import Backend, BackendError, Cancelled, is_junction
 
 SMALL = 1024 * 1024          # bigger files go on their own (they can resume and show progress)
 MIN_FILES = 50               # below this the preparation costs more than it saves
@@ -123,8 +123,8 @@ def _scan_local(root: str):
                 if d.is_symlink():
                     rest.append(r)
                 elif d.is_dir():
-                    if getattr(d.stat(follow_symlinks=False), "st_file_attributes", 0) & 0x400:
-                        rest.append(r)                 # a junction or other reparse point
+                    if is_junction(d.path):
+                        rest.append(r)                 # a junction: not streamed
                     else:
                         dirs.append(r)
                         stack.append(r)
