@@ -74,7 +74,7 @@ class QueueStore:
                 continue
             was_running = status == RUNNING
             out.append(Job(kind, site, src, dst, is_dir=bool(is_dir), size=size, mtime=mtime,
-                           key=key, partial=not is_dir, status=FAILED if status == FAILED else QUEUED, error=error or "",
+                           key=key, partial=not is_dir, status=FAILED if status == FAILED else QUEUED, error=(error or "") if status == FAILED else "",
                            policy="resume" if was_running and not is_dir else (policy or "")))
         if gone:
             self.forget(gone)

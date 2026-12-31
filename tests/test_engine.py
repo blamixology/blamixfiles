@@ -534,3 +534,85 @@ def test_upload_where_the_server_refuses_renames(served, tmp_path):
     assert job.status == E.DONE, job.error
     assert (root / "f.bin").read_bytes() == src.read_bytes() and not parts(root)
     eng.shutdown()
+
+
+# ------------------------------------------------------------------ waiting for the server
+def test_queue_waits_for_a_server_that_went_away(tmp_path, monkeypatch):
+    """The server stops in the middle of the queue and comes back after the quick retries are
+    used up: everything arrives, nothing fails."""
+    import time as _t
+    monkeypatch.setattr(E.TransferEngine, "PROBE_FIRST", 0.5)
+    monkeypatch.setattr(E.TransferEngine, "PROBE_MAX", 2.0)
+    root, src = tmp_path / "srv", tmp_path / "src"
+    root.mkdir()
+    src.mkdir()
+    for i in range(6):
+        (src / f"f{i}.bin").write_bytes(os.urandom(200_000))
+    seen_waiting = []
+    with SFTPTestServer(root) as srv:
+        site = Site(protocol="sftp", host="127.0.0.1", port=srv.port, username=USER, password=PASSWORD,
+                    parallel=2)
+        connect(site).close()
+        eng = E.TransferEngine(lambda s: open_backend(s), workers=2, wait_online=120, limit_up=300_000,
+                               on_change=lambda j: j.waiting and seen_waiting.append(j.error))
+        jobs = [eng.upload(site, str(src / f"f{i}.bin"), "/") for i in range(6)]
+        _t.sleep(1.5)                                   # some are through, some are not
+    assert any(j.status != E.DONE for j in jobs)
+    end = _t.time() + 60                        # the quick retries come first (slow on Windows)
+    while not seen_waiting and _t.time() < end:
+        _t.sleep(0.2)
+    _t.sleep(3)                                 # a few probes against the closed port
+    assert not any(j.status == E.FAILED for j in jobs), [j.error for j in jobs]
+    with SFTPTestServer(root, port=site.port):
+        eng.set_limit("upload", 0)
+        assert eng.wait(60), [(j.status, j.error) for j in jobs]
+        assert all(j.status == E.DONE for j in jobs), [j.error for j in jobs]
+        assert files(root) == files(src)
+        assert seen_waiting and seen_waiting[0].startswith("Waiting for the server")
+        eng.shutdown()
+
+
+def refusing(exc):
+    def connector(site):
+        raise exc
+    return connector
+
+
+def test_gives_up_after_the_waiting_time(tmp_path, monkeypatch):
+    monkeypatch.setattr(E.TransferEngine, "PROBE_FIRST", 0.2)
+    monkeypatch.setattr(E.TransferEngine, "MAX_ATTEMPTS", 1)
+    (tmp_path / "a").write_text("a")
+    eng = E.TransferEngine(refusing(ConnectionRefusedError("refused")), workers=2, wait_online=1.5)
+    jobs = [eng.upload(Site(host="x"), str(tmp_path / "a"), "/") for _ in range(3)]
+    assert eng.wait(20)
+    assert all(j.status == E.FAILED and "gave up" in j.error for j in jobs), [j.error for j in jobs]
+    eng.shutdown()
+
+
+@pytest.mark.parametrize("error", [PermissionError(13, "no"), __import__("ftplib").error_perm("530 bad login"),
+                                   __import__("ftplib").error_temp("452 disk full")])
+def test_only_network_errors_are_waited_for(tmp_path, monkeypatch, error):
+    monkeypatch.setattr(E.TransferEngine, "MAX_ATTEMPTS", 1)
+    (tmp_path / "a").write_text("a")
+    eng = E.TransferEngine(refusing(error), workers=1, wait_online=600)
+    job = eng.upload(Site(host="x"), str(tmp_path / "a"), "/")
+    assert eng.wait(10) and job.status == E.FAILED and not job.waiting
+    eng.shutdown()
+
+
+def test_network_errors_wrapped_by_a_backend_are_recognised():
+    from blamixfiles.core.errors import is_unreachable
+    from blamixfiles.core.vfs import BackendError
+
+    def wrapped(inner):
+        try:
+            try:
+                raise inner
+            except Exception:
+                raise BackendError("Could not connect") from None
+        except BackendError as e:
+            return e
+    assert is_unreachable(wrapped(ConnectionResetError()))
+    assert is_unreachable(wrapped(ValueError("Failed to connect to 'nas:445'")))
+    assert not is_unreachable(wrapped(PermissionError()))
+    assert not is_unreachable(BackendError("Folder not found"))

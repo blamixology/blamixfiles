@@ -358,6 +358,7 @@ class MainWindow(QMainWindow):
                                        limit_up=int(settings["limit_up_kb"]) * 1024,
                                        limit_down=int(settings["limit_down_kb"]) * 1024,
                                        verify=bool(settings["verify_checksums"]),
+                                       wait_online=int(settings["wait_online_minutes"]) * 60,
                                        log_path=transfer_log_path())
         self._refresh_timer = QTimer(singleShot=True, interval=400)
         self._refresh_timer.timeout.connect(self._refresh_targets)

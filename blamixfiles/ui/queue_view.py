@@ -159,12 +159,27 @@ class QueueView(QWidget):
         self.verify_action.setChecked(self.engine.verify)
         self.verify_action.setToolTip("Compare SHA-256/MD5 on both sides (needs a shell, HASH command or S3 ETag)")
         self.verify_action.toggled.connect(self.set_verify)
+        wait = m.addAction(icon("retry"), "Wait for a lost connection")
+        wait.setCheckable(True)
+        wait.setChecked(self.engine.wait_online > 0)
+        wait.setToolTip("Keep transfers in the queue while the server can't be reached (up to an hour)")
+        wait.toggled.connect(self.set_wait_online)
         return m
 
     def set_verify(self, on: bool) -> None:
         self.engine.verify = on
         if self.settings is not None:
             self.settings["verify_checksums"] = on
+            self.settings.save()
+
+    def set_wait_online(self, on: bool) -> None:
+        minutes = 0
+        if on:
+            minutes = int(self.settings["wait_online_minutes"] or 0) if self.settings is not None else 0
+            minutes = minutes or 60
+        self.engine.wait_online = minutes * 60
+        if self.settings is not None:
+            self.settings["wait_online_minutes"] = minutes
             self.settings.save()
 
     def _check_current(self, sub: QMenu, direction: str) -> None:
@@ -252,6 +267,8 @@ class QueueView(QWidget):
             parts.append(f"{active} in queue")
         if speed:
             parts.append(human_speed(speed))
+        if any(j.waiting and j.status == E.QUEUED for j in jobs):
+            parts.append("waiting for the server")
         if failed:
             parts.append(f"{failed} failed")
         if self.engine.paused:

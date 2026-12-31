@@ -1,3 +1,5 @@
+import argparse
+
 import pytest
 
 from blamixfiles import cli
@@ -231,3 +233,10 @@ def test_packaged_app_runs_cli_commands(monkeypatch, capsys):
     finally:
         monkeypatch.setattr(argparse.ArgumentParser, "parse_args", orig)
     assert parser_cmds and parser_cmds <= C.COMMANDS, parser_cmds - C.COMMANDS
+
+
+def test_wait_online_argument():
+    assert [cli._duration(t) for t in ("90s", "30m", "2h", "0")] == [90, 1800, 7200, 0]
+    for bad in ("soon", "5", "-1m", ""):
+        with pytest.raises(argparse.ArgumentTypeError):
+            cli._duration(bad)

@@ -377,11 +377,19 @@ def cmd_ls(a) -> int:
 
 
 def _run(jobs_fn, policy: str, quiet: bool, limit_kb: int = 0, verify: bool = False,
-         as_json: bool = False, extra: dict | None = None, on_done=None, finish=None) -> int:
+         as_json: bool = False, extra: dict | None = None, on_done=None, finish=None,
+         wait_online: float = 0) -> int:
     """Run queued transfers. With as_json the only output is one JSON document on stdout."""
     quiet = quiet or as_json
 
+    waiting: set[str] = set()                 # sites already announced as unreachable
+
     def on_change(j: E.Job) -> None:
+        if j.waiting and j.site.id not in waiting and not as_json:
+            waiting.add(j.site.id)
+            print(f"… {j.error} (Ctrl+C to give up)", file=sys.stderr, flush=True)
+        elif j.status == E.DONE:
+            waiting.discard(j.site.id)
         if quiet or j.is_dir:
             return
         if j.status == E.DONE:
@@ -395,7 +403,7 @@ def _run(jobs_fn, policy: str, quiet: bool, limit_kb: int = 0, verify: bool = Fa
     eng = E.TransferEngine(lambda s: connect(s), workers=4, on_change=on_change,
                            policy=policy if policy != "ask" else "overwrite",
                            limit_up=limit_kb * 1024, limit_down=limit_kb * 1024, verify=verify,
-                           log_path=transfer_log_path())
+                           log_path=transfer_log_path(), wait_online=wait_online)
     try:
         jobs_fn(eng)
         eng.wait()
@@ -449,7 +457,8 @@ def cmd_get(a) -> int:
     if entry is None:
         raise UsageError(f"Not found on the server: {path}")
     os.makedirs(a.dest, exist_ok=True)
-    return _run(lambda eng: eng.download(site, entry, a.dest), a.policy, a.quiet, a.limit, a.verify, a.json)
+    return _run(lambda eng: eng.download(site, entry, a.dest), a.policy, a.quiet, a.limit, a.verify, a.json,
+                wait_online=a.wait_online)
 
 
 def cmd_put(a) -> int:
@@ -464,7 +473,7 @@ def cmd_put(a) -> int:
     def queue(eng):
         for src in a.sources:
             eng.upload(site, os.path.abspath(src), path)
-    return _run(queue, a.policy, a.quiet, a.limit, a.verify, a.json)
+    return _run(queue, a.policy, a.quiet, a.limit, a.verify, a.json, wait_online=a.wait_online)
 
 
 WATCH_STOP = threading.Event()      # (tests set it instead of pressing Ctrl+C)
@@ -495,7 +504,8 @@ def cmd_watch(a) -> int:
         elif j.status == E.FAILED:
             print(f"{stamp} ✖ {j.src}: {j.error}", file=sys.stderr, flush=True)
     eng = E.TransferEngine(lambda s: connect(s), workers=2, on_change=on_change, policy="overwrite",
-                           limit_up=a.limit * 1024, log_path=transfer_log_path())
+                           limit_up=a.limit * 1024, log_path=transfer_log_path(),
+                           wait_online=a.wait_online)
     w = W.FolderWatcher(local, lambda rels: W.queue_uploads(eng, site, local, path, rels, join),
                         ignore=ignore, interval=a.interval,
                         on_error=lambda m: print(f"watch: {m}", file=sys.stderr))
@@ -636,7 +646,7 @@ def cmd_sync(a) -> int:
                 return S.run_hooks(hooks.name, hooks.after_command, hooks.webhook_url, result)
         queued = []
         return _run(lambda eng: queued.extend(S.apply(plan, site, eng, b, LocalBackend())), "overwrite",
-                    a.quiet, a.limit, a.verify, a.json, extra=doc, on_done=on_done,
+                    a.quiet, a.limit, a.verify, a.json, extra=doc, on_done=on_done, wait_online=a.wait_online,
                     finish=lambda connector: S.finish(plan, queued, site, connector, LocalBackend()))
     finally:
         b.close()
@@ -645,6 +655,24 @@ def cmd_sync(a) -> int:
 # the sub-commands (the packaged app hands these to the command line instead of opening a window)
 COMMANDS = {"tui", "sites", "ls", "get", "put", "find", "du", "mkdir", "rm", "mv", "keygen", "copy-id", "sync",
             "schedule", "watch", "profiles", "import", "log", "diagnostics", "login"}
+
+
+def _duration(text: str) -> float:
+    """'30m', '2h', '90s' or '0' -> seconds."""
+    units = {"s": 1, "m": 60, "h": 3600}
+    t = text.strip().lower()
+    try:
+        value = float(t) if t == "0" else float(t[:-1]) * units[t[-1]]
+    except (ValueError, KeyError, IndexError):
+        raise argparse.ArgumentTypeError(f"not a duration: {text!r} (use 90s, 30m, 2h or 0)") from None
+    if not 0 <= value < float("inf"):
+        raise argparse.ArgumentTypeError(f"not a duration: {text!r}")
+    return value
+
+
+def _wait_argument(p) -> None:
+    p.add_argument("--wait-online", type=_duration, default=3600.0, metavar="TIME",
+                   help="how long to wait if the connection is lost (default 1h; 0 = fail at once)")
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -674,6 +702,7 @@ def main(argv: list[str] | None = None) -> None:
         p.add_argument("--limit", type=int, default=0, metavar="KB/s",
                        help="speed limit in KB/s (default: unlimited)")
         p.add_argument("--verify", action="store_true", help="compare checksums after each file")
+        _wait_argument(p)
         p.add_argument("-q", "--quiet", action="store_true")
         p.add_argument("--json", action="store_true", help="print the result as one JSON document")
         p.set_defaults(fn=fn)
@@ -746,6 +775,7 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--verify", action="store_true", help="compare checksums after each file")
     p.add_argument("--checksum", action="store_true",
                    help="compare same-size files by content (slower; needs server-side hashing)")
+    _wait_argument(p)
     p.add_argument("-q", "--quiet", action="store_true")
     p.set_defaults(fn=cmd_sync)
     p = sub.add_parser("watch", help="upload every file that changes in a local folder")
@@ -756,6 +786,7 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--interval", type=float, default=1.0, metavar="SECONDS", help="how often to look (default 1)")
     p.add_argument("--limit", type=int, default=0, metavar="KB/s")
     p.add_argument("--yes", action="store_true", help="don't ask for production sites")
+    _wait_argument(p)
     p.add_argument("-q", "--quiet", action="store_true")
     p.set_defaults(fn=cmd_watch)
     p = sub.add_parser("profiles", help="list saved sync profiles")

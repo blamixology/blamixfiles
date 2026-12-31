@@ -208,9 +208,9 @@ class SFTPTestServer:
 
     __test__ = False
 
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, port: int = 0):
         self.root = str(root)
-        self._sock = socket.create_server(("127.0.0.1", 0))
+        self._sock = socket.create_server(("127.0.0.1", port))
         self.port = self._sock.getsockname()[1]
         self._transports: list[paramiko.Transport] = []
         self.ifaces: list[_SSHIface] = []

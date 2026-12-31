@@ -10,6 +10,7 @@ DEFAULTS = {
     "window_state": "",
     "policy": "ask",
     "workers": 4,
+    "wait_online_minutes": 60, # wait this long for a lost server before failing (0 = don't)
     "preserve_mtime": True,
     "last_local_dir": "",
     "limit_up_kb": 0,          # speed limits in KB/s, 0 = unlimited

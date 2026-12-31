@@ -20,7 +20,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Callable
 
-from .errors import friendly, is_connection_error
+from .errors import friendly, is_connection_error, is_unreachable
 from .partial import is_part, part_name
 from .ratelimit import TokenBucket
 from .vfs import Backend, BackendError, Cancelled, Entry
@@ -86,6 +86,7 @@ class Job:
     verified: str = ""            # "sha256"/"md5" when checked, "unsupported", or "" (not checked)
     dst_site: object = None       # relay (server -> server) jobs: where the copy goes
     partial: bool = False         # an earlier attempt may have left a part file to continue
+    waiting: bool = False         # queued until the server can be reached again
 
     @property
     def name(self) -> str:
@@ -141,20 +142,33 @@ def read_log(path, last: int = 300) -> list[str]:
         return []
 
 
+@dataclass
+class _Outage:
+    since: float
+    pause: float
+    next_try: float
+
+
 class TransferEngine:
     MAX_ATTEMPTS = 3
+    PROBE_FIRST = 5.0             # seconds before trying a lost server again; doubles up to PROBE_MAX
+    PROBE_MAX = 300.0
 
     def __init__(self, connector: Connector, workers: int = 3,
                  on_change: Callable[[Job], None] | None = None,
                  policy: str = "overwrite", ask: OverwriteAsk | None = None,
                  preserve_mtime: bool = True, store=None, limit_up: int = 0, limit_down: int = 0,
-                 verify: bool = False, log_path=None):
+                 verify: bool = False, log_path=None, wait_online: float = 0):
         """store: optional QueueStore (unfinished jobs survive restarts).
         limit_up / limit_down: bytes per second for all transfers together (0 = no limit); a site can
         add its own limits (Site.limit_up_kb / limit_down_kb).
-        log_path: a file that gets one line per finished transfer (see TransferLog)."""
+        log_path: a file that gets one line per finished transfer (see TransferLog).
+        wait_online: how many seconds to wait for a server that can't be reached before its
+        transfers fail (0 = fail after the quick retries)."""
         self.connector = connector
         self.store = store
+        self.wait_online = wait_online
+        self._outages: dict[str, _Outage] = {}
         self.verify = verify          # compare checksums after each file (when the server can)
         self.limits = {"upload": TokenBucket(limit_up), "download": TokenBucket(limit_down)}
         self._site_buckets: dict[tuple[str, str], TokenBucket] = {}
@@ -246,6 +260,7 @@ class TransferEngine:
             for j in self.jobs:
                 if (job_id is None or j.id == job_id) and j.status in (FAILED, CANCELLED):
                     j.status, j.error, j.cancel_flag, j.attempts = QUEUED, "", False, 0
+                    self._outages.pop(j.site.id, None)     # asked for by hand: try now
                     self._emit(j, force=True)
             self._cv.notify_all()
 
@@ -312,6 +327,10 @@ class TransferEngine:
     # ------------------------------------------------------------ internals
     def _add(self, jobs: list[Job], after: Job | None = None) -> None:
         with self._cv:
+            # an outage nobody is waiting for any more says nothing about new transfers
+            busy = {j.site.id for j in self.jobs if j.status in (QUEUED, RUNNING)}
+            for sid in {j.site.id for j in jobs} - busy:
+                self._outages.pop(sid, None)
             if after is not None and after in self.jobs:
                 i = self.jobs.index(after) + 1
                 self.jobs[i:i] = jobs
@@ -357,6 +376,11 @@ class TransferEngine:
             if j.status != QUEUED:
                 continue
             sid = j.site.id
+            outage = self._outages.get(sid)
+            if outage is not None:             # one transfer at a time tries whether the server is back
+                if time.monotonic() >= outage.next_try and not self._running_per_site.get(sid, 0):
+                    return j
+                continue
             if self._running_per_site.get(sid, 0) < max(1, getattr(j.site, "parallel", 3)):
                 return j
         return None
@@ -371,6 +395,8 @@ class TransferEngine:
                     if self._stop:
                         return
                     job.status = RUNNING
+                    if job.waiting:
+                        job.waiting, job.error = False, ""
                     job.started = job.started or time.time()
                     self._running_per_site[job.site.id] = self._running_per_site.get(job.site.id, 0) + 1
                     self._emit(job, force=True)
@@ -379,6 +405,8 @@ class TransferEngine:
                 finally:
                     with self._cv:
                         self._running_per_site[job.site.id] -= 1
+                        if job.status in (DONE, SKIPPED):
+                            self._outages.pop(job.site.id, None)
                         if job.status in FINISHED:
                             job.finished = time.time()
                         if self._batch_policy and not any(j.status in (QUEUED, RUNNING) for j in self.jobs):
@@ -439,19 +467,50 @@ class TransferEngine:
                     job.status = CANCELLED
                     return
                 # retry only when the connection dropped (never on login or permission errors)
-                lost = is_connection_error(e) or (b is not None and not b.connected)
+                unreachable = is_unreachable(e)
+                lost = unreachable or is_connection_error(e) or (b is not None and not b.connected)
                 if lost:
                     conns.pop(job.site.id, None)
                     if job.dst_site is not None:
                         conns.pop(job.dst_site.id + "#dst", None)
-                    if job.attempts < self.MAX_ATTEMPTS:
+                    probing = unreachable and job.site.id in self._outages
+                    if job.attempts < self.MAX_ATTEMPTS and not probing:
                         job.error = f"{friendly(e)}; retrying…"
                         self._emit(job, force=True)
                         time.sleep(min(8, 2 ** job.attempts))
                         continue
+                if unreachable and self.wait_online > 0:
+                    self._wait_for_server(job, friendly(e))
+                    return
+                self._outages.pop(job.site.id, None)      # it answered: it's reachable
                 job.status = FAILED
                 job.error = friendly(e)
                 return
+
+    def _wait_for_server(self, job: Job, why: str) -> None:
+        """Put the job back in the queue until its server answers, or give up after wait_online."""
+        sid = job.site.id
+        with self._cv:
+            now = time.monotonic()
+            outage = self._outages.get(sid)
+            if outage is None:
+                outage = self._outages[sid] = _Outage(now, self.PROBE_FIRST, now + self.PROBE_FIRST)
+            elif now >= outage.next_try:          # that was a probe (not a transfer that failed alongside)
+                outage.pause = min(outage.pause * 2, self.PROBE_MAX)
+                outage.next_try = now + outage.pause
+            outage.next_try = min(outage.next_try, outage.since + self.wait_online)
+            if now - outage.since < self.wait_online:
+                job.status, job.waiting, job.attempts, job.started = QUEUED, True, 0, 0.0
+                job.error = f"Waiting for the server: {why}"
+                return
+            del self._outages[sid]
+            message = f"{why} (gave up after waiting {self.wait_online / 60:.0f} min)"
+            job.status, job.error = FAILED, message
+            for other in self.jobs:
+                if other is not job and other.status == QUEUED and other.site.id == sid:
+                    other.status, other.waiting, other.error = FAILED, False, message
+                    other.finished = time.time()
+                    self._emit(other, force=True)
 
     # ---- folders: create the target, then queue the children right after
     def _expand(self, job: Job, b: Backend) -> None:
@@ -568,6 +627,8 @@ class TransferEngine:
             if job.cancel_flag:
                 raise Cancelled()
             job.done += n
+            if self._outages:
+                self._outages.pop(job.site.id, None)      # data is moving: the others may start
             bucket.consume(n, lambda: job.cancel_flag)
             if site_bucket is not None:
                 site_bucket.consume(n, lambda: job.cancel_flag)

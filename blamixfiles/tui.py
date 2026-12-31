@@ -642,6 +642,7 @@ class BrowserScreen(Screen):
         self.local.load(start_local)
         self.remote.load(self.start or None)
         self.engine = E.TransferEngine(self._transfer_connection, workers=4, on_change=self._job_changed,
+                                       wait_online=int(self.app.settings["wait_online_minutes"]) * 60,
                                        log_path=transfer_log_path(), policy=self.policy, ask=self._ask_overwrite)
         self.local.table.focus()
         self.set_interval(0.3, self._tick)
@@ -672,6 +673,8 @@ class BrowserScreen(Screen):
         if queued:
             parts.append(f"{queued} queued")
         parts.append(f"{done}/{len(jobs)} done")
+        if any(j.waiting and j.status == E.QUEUED for j in jobs):
+            parts.append("[yellow]waiting for the server[/yellow]")
         if failed:
             parts.append(f"[red]{failed} failed[/red] (t = retry)")
         self.query_one("#status", Static).update("   ".join(parts))
