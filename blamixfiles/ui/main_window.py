@@ -97,6 +97,9 @@ class SiteTab(QWidget):
         split.setStretchFactor(0, 1)
         split.setStretchFactor(2, 1)
         split.setCollapsible(1, False)
+        self.split = split
+        self.preview = None                     # the quick preview panel, once asked for
+        self._preview_from = None
         # "watching C:\site -> /var/www" bar (shown while a folder watch runs)
         self.watcher = None
         self.watch_bar = QWidget(objectName="Banner")
@@ -137,6 +140,8 @@ class SiteTab(QWidget):
             pane.edit.connect(lambda e, p: win.open_editor(p.session, e))
             pane.edit_external.connect(win.edit_external)
             pane.message.connect(win.show_message)
+            pane.preview_toggle.connect(self.toggle_preview)
+            pane.looked_at.connect(self._preview_follow)
         self.local.bookmarks = self.remote.bookmarks = win.bookmarks
         tree = bool(win.settings["show_tree"])
         self.local.set_tree_visible(tree)
@@ -146,6 +151,39 @@ class SiteTab(QWidget):
         self._keepalive = QTimer(self, interval=60_000)
         self._keepalive.timeout.connect(self.remote_session.keepalive)
         self._keepalive.start()
+
+    # ------------------------------------------------------------ quick preview
+    def toggle_preview(self, pane: FilePane) -> None:
+        if self.preview is not None and self.preview.isVisible() and pane is self._preview_from:
+            self.close_preview()
+            return
+        if self.preview is None:
+            from .preview import PreviewPanel
+            self.preview = PreviewPanel(self)
+            self.preview.closed.connect(self.close_preview)
+            self.split.addWidget(self.preview)
+        if self.preview.isHidden():
+            self.preview.show()
+            sizes = self.split.sizes()
+            total = sum(sizes) or self.split.width()
+            side = total * 3 // 10
+            rest = (total - side - sizes[1]) // 2
+            self.split.setSizes([rest, sizes[1], rest, side])
+        self._preview_from = pane
+        self._preview_follow(pane)
+
+    def _preview_follow(self, pane: FilePane) -> None:
+        if self.preview is None or self.preview.isHidden():
+            return
+        self._preview_from = pane
+        self.preview.show_entry(pane.session, pane.focused_entry())
+
+    def close_preview(self) -> None:
+        if self.preview is not None:
+            self.preview.show_entry(None, None)     # stop whatever is still loading
+            self.preview.hide()
+            if self._preview_from is not None:
+                self._preview_from.tree.setFocus()
 
     def log(self, msg: str, error: bool = False) -> None:
         stamp = time.strftime("%H:%M:%S")
@@ -268,6 +306,8 @@ class SiteTab(QWidget):
         self.stop_watch()
         self._keepalive.stop()
         self.win.settings["last_local_dir"] = self.local.path
+        if self.preview is not None:
+            self.preview.shutdown()
         self.local_session.close()
         self.remote_session.close()
 

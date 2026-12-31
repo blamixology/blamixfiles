@@ -8,12 +8,12 @@ import shutil
 import sys
 from pathlib import Path
 
-UNUSED = ("3D|Charts|ChartsQml|DataVisualization|Graphs|Labs|Location|Multimedia|Pdf|Quick3D|"
+UNUSED = ("3D|Charts|ChartsQml|DataVisualization|Graphs|Labs|Location|Multimedia|PdfQuick|Quick3D|"
           "QuickControls2|QuickDialogs2|QuickTemplates2|QuickTimeline|QuickParticles|QuickShapes|"
           "QuickEffects|QuickVectorImage|ShaderTools|Sensors|SerialPort|SerialBus|Scxml|StateMachine|"
           "TextToSpeech|VirtualKeyboard|Bluetooth|Nfc|RemoteObjects|Designer|Help|UiTools|Sql|Test|"
           "SpatialAudio|HttpServer|Protobuf|Grpc|WebView|WebEngineQuick|WebSockets|NetworkAuth|"
-          "Concurrent|Xml|SvgWidgets|WaylandCompositor|QuickTest|WebEngine|WebChannel|Positioning|Pdf")
+          "Concurrent|Xml|SvgWidgets|WaylandCompositor|QuickTest|WebEngine|WebChannel|Positioning")
 BOTO_KEEP = {"s3", "sts", "sso", "sso-oidc", "endpoints.json", "partitions.json",
              "sdk-default-configuration.json", "_retry.json"}
 PAT = re.compile(rf"^(lib)?Qt6?({UNUSED})[A-Za-z0-9]*(\.|$)", re.I)

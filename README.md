@@ -102,6 +102,9 @@ else changed the file meanwhile. On 2FA SSH servers you enter the code once; tra
 - **Dual-pane browser:** this computer on the left, the server on the right, each with a folder tree;
   drag & drop between panes, from Explorer/Finder, and out to Explorer/Finder/the desktop; filter, sort,
   rename, delete, new file, new folder, permissions (chmod), copy path; tabs reopen where you left off
+- **Quick preview (Space):** a side panel with the selected file, on either side: pictures with their pixel
+  size, the start of text files, the first page of a PDF. Server files are only read when you look, big ones not
+  at all, and nothing is saved to disk
 - **Way back:** deleting on this computer goes to the Recycle Bin / Trash (**Shift+Delete** deletes for good;
   deletes on a server are still permanent). **Ctrl+Z** undoes the last rename, move or bulk rename on either
   side, and never overwrites a file that has taken the old name since

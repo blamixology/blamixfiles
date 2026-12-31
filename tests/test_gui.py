@@ -771,6 +771,78 @@ def test_delete_goes_to_the_trash_and_renames_can_be_undone(app, window, tmp_pat
         assert wait(app, lambda: (local / "old.txt").exists() and (local / "new.txt").exists())
 
 
+def test_quick_preview_of_server_and_local_files(app, window, tmp_path, monkeypatch):
+    from PySide6.QtCore import QMarginsF, Qt
+    from PySide6.QtGui import QColor, QImage, QPageSize, QPainter, QPdfWriter
+    from PySide6.QtTest import QTest
+
+    from blamixfiles.core.backends.sftp import SFTPBackend
+    from blamixfiles.core.vfs import Entry
+    fetched = []
+    real = SFTPBackend.download
+    monkeypatch.setattr(SFTPBackend, "download", lambda self, path, *a: fetched.append(path) or real(self, path, *a))
+
+    local, root = tmp_path / "L", tmp_path / "srv"
+    local.mkdir()
+    root.mkdir()
+    (local / "here.txt").write_text("on this computer")
+    image = QImage(320, 200, QImage.Format_RGB32)
+    image.fill(QColor("#4dabf7"))
+    assert image.save(str(root / "photo.png"))
+    pdf = QPdfWriter(str(root / "doc.pdf"))
+    pdf.setPageSize(QPageSize(QPageSize.A4))
+    pdf.setPageMargins(QMarginsF(20, 20, 20, 20))
+    painter = QPainter(pdf)
+    painter.drawText(100, 100, "First page")
+    pdf.newPage()
+    painter.end()
+    (root / "notes.txt").write_text("line one\nline two\n")
+    with SFTPTestServer(root) as srv:
+        site = Site(name="web", protocol="sftp", host="127.0.0.1", port=srv.port, username=USER,
+                    password=PASSWORD, local_dir=str(local))
+        window.store.upsert(site)
+        window.open_site(window.store.sites[site.id])
+        tab = window.site_tabs()[0]
+        left, right = tab.local, tab.remote
+        assert wait(app, lambda: left.path == str(local) and len(right.entries) == 3 and len(left.entries) == 1)
+
+        def pick(pane, name):
+            for i in range(pane.tree.topLevelItemCount()):
+                it = pane.tree.topLevelItem(i)
+                if getattr(it, "entry", None) is not None and it.entry.name == name:
+                    pane.tree.setCurrentItem(it)
+
+        pick(right, "photo.png")
+        assert tab.preview is None and not fetched                # nothing is read until asked
+        right.tree.setFocus()
+        QTest.keyClick(right.tree, Qt.Key_Space)
+        panel = tab.preview
+        assert panel is not None and panel.isVisible() and tab.split.sizes()[3] > 0
+        app.processEvents()
+        assert right.tree.columnWidth(0) >= 150 and right.tree.isColumnHidden(4)    # names stay readable
+        assert wait(app, lambda: "320 × 200 pixels" in panel.info.text())
+        assert panel.stack.currentWidget() is panel.picture and not panel.picture.pixmap().isNull()
+
+        pick(right, "notes.txt")                                  # the panel follows the selection
+        assert wait(app, lambda: panel.text.toPlainText() == "line one\nline two\n"
+                    and panel.stack.currentWidget() is panel.text)
+        pick(right, "doc.pdf")
+        assert wait(app, lambda: "page 1 of 2" in panel.info.text())
+        count = len(fetched)
+        pick(right, "photo.png")                                  # seen before: not fetched again
+        assert wait(app, lambda: "320 × 200" in panel.info.text()) and len(fetched) == count
+
+        panel.show_entry(right.session, Entry("film.mkv", "/film.mkv", size=2 * 1024 ** 3))
+        assert wait(app, lambda: "Too big" in panel.message.text()) and len(fetched) == count
+
+        pick(left, "here.txt")                                   # (already selected here: a click follows)
+        left.tree.itemClicked.emit(left.tree.currentItem(), 0)
+        assert wait(app, lambda: panel.text.toPlainText() == "on this computer")
+        left.tree.setFocus()
+        QTest.keyClick(left.tree, Qt.Key_Space)                   # Space again closes it
+        assert panel.isHidden()
+
+
 def test_markdown_files_show_text_side_by_side_or_preview(app, tmp_path):
     from blamixfiles.core.vfs import Entry
     from blamixfiles.ui.editor import EditorTab, is_markdown

@@ -28,6 +28,7 @@ from .theme import C, icon
 
 MIME = "application/x-blamixfiles-entries"
 COLS = ["Name", "Size", "Modified", "Permissions", "Owner"]
+NAME_MIN = 180
 
 
 class _Item(QTreeWidgetItem):
@@ -112,8 +113,25 @@ class FileTree(QTreeWidget):
         for i, w in ((1, 80), (2, 110), (3, 92), (4, 90)):
             h.setSectionResizeMode(i, QHeaderView.Interactive)
             self.setColumnWidth(i, w)
+        self._widths = {i: self.columnWidth(i) for i in range(1, len(COLS))}
 
     # ---- drag out
+    def resizeEvent(self, e):  # noqa: N802
+        """In a narrow list the name matters most: Owner, Permissions, then Modified make way for it."""
+        super().resizeEvent(e)
+        widths = getattr(self, "_widths", None)
+        if widths is None:
+            return
+        room = self.viewport().width() - NAME_MIN - widths[1]        # (Size always stays)
+        for i in range(2, len(COLS)):
+            if not self.isColumnHidden(i):
+                widths[i] = self.columnWidth(i) or widths[i]
+            room -= widths[i]
+            if self.isColumnHidden(i) != (room < 0):
+                self.setColumnHidden(i, room < 0)
+                if room >= 0:
+                    self.setColumnWidth(i, widths[i])
+
     def startDrag(self, actions):  # noqa: N802
         entries = self.pane.selected()
         if not entries:
@@ -179,6 +197,8 @@ class FilePane(QWidget):
     edit = Signal(object, object)              # Entry, this pane
     edit_external = Signal(object, object)     # Entry, this pane: open in another program
     message = Signal(str, bool)
+    preview_toggle = Signal(object)            # this pane: Space was pressed
+    looked_at = Signal(object)                 # this pane: the selection in it changed
 
     def __init__(self, session: Session, title: str, start_dir: str = "", parent=None):
         super().__init__(parent)
@@ -264,6 +284,7 @@ class FilePane(QWidget):
                         (Qt.Key_Delete, self.delete_selected), (Qt.Key_F2, self.rename_selected),
                         (QKeySequence("Shift+Delete"), lambda: self.delete_selected(permanent=True)),
                         (QKeySequence("Ctrl+Z"), self.undo_rename),
+                        (Qt.Key_Space, lambda: self.preview_toggle.emit(self)),
                         (Qt.Key_F4, self._edit_selected),
                         (QKeySequence("Shift+F4"), self._edit_external_selected),
                         (QKeySequence("Ctrl+Shift+F"), self.search)):
@@ -271,6 +292,8 @@ class FilePane(QWidget):
             sc.setContext(Qt.WidgetShortcut)
             sc.activated.connect(fn)
         self._start_dir = start_dir
+        self.tree.itemSelectionChanged.connect(lambda: self.looked_at.emit(self))
+        self.tree.itemClicked.connect(lambda *_: self.looked_at.emit(self))
 
     # ------------------------------------------------------------ bookmarks
     @property
@@ -379,6 +402,12 @@ class FilePane(QWidget):
             it.setHidden(bool(t) and t not in it.entry.name.lower())
 
     # ------------------------------------------------------------ selection
+    def focused_entry(self) -> Entry | None:
+        """The selected item the cursor is on (else the first selected one)."""
+        cur, picked = self.tree.currentItem(), self.tree.selectedItems()
+        item = cur if cur in picked else next(iter(picked), None)
+        return item.entry if isinstance(item, _Item) else None
+
     def selected(self) -> list[Entry]:
         return [it.entry for it in self.tree.selectedItems() if isinstance(it, _Item)]
 
@@ -789,6 +818,8 @@ class FilePane(QWidget):
             files = [e for e in sel if not e.is_dir]
             if len(sel) == 1 and sel[0].is_dir:
                 m.addAction(icon("folder-open"), "Open", lambda: self.open_dir(sel[0].path))
+            if len(sel) == 1:
+                m.addAction(icon("eye"), "Preview (Space)", lambda: self.preview_toggle.emit(self))
             if files:
                 m.addAction(icon("edit"), "Edit (F4)", self._edit_selected)
                 ext = m.addMenu(icon("code"), "Edit in another app")
