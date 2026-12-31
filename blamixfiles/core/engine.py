@@ -107,6 +107,7 @@ class Job:
     partial: bool = False         # an earlier attempt may have left a part file to continue
     waiting: bool = False         # queued until the server can be reached again
     order: tuple = ()             # place in the queue (the engine sets it)
+    quiet: bool = False           # unattended (folder watch): no "finished" notification
     links: str = ""               # per-job override for symbolic links ("" = engine setting)
     link: bool | None = None      # is the source a link (None = not looked up)
     root: str = ""                # downloads: the local folder a recreated link must stay inside

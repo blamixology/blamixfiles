@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QFileDialog, QH
                                QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from .. import __version__, keychain, updater
+from ..core.batch import Batch
 from ..core import engine as E
 from ..core.errors import friendly
 from ..core.queue_store import QueueStore
@@ -31,6 +32,8 @@ from .queue_view import QueueView
 from .rowtree import RowTree
 from .session import Session
 from . import a11y, platform_ui, theme
+from . import taskbar
+from .tray import Tray
 from .theme import C, icon, style_window
 
 from ..links import COMPANY, COMPANY_URL, KOFI_URL as KOFI, REPO_URL as GITHUB
@@ -480,6 +483,13 @@ class MainWindow(QMainWindow):
         from .update import Updates
         self.updates = Updates(self)
         self.force_quit = False             # set by the updater: quit without the "are you sure" questions
+        self._quitting = False              # File → Quit: don't stay in the tray
+        self.batch = Batch()
+        self._said_failure = False
+        self.tray = Tray(self)
+        self._batch_timer = QTimer(self, interval=400)          # progress, and "is the queue empty now?"
+        self._batch_timer.timeout.connect(self._batch_tick)
+        QApplication.instance().commitDataRequest.connect(self._session_ending)     # logoff: don't hold it up
         geo = settings["window_geometry"]
         if geo:
             self.restoreGeometry(QByteArray.fromBase64(geo.encode()))
@@ -599,7 +609,7 @@ class MainWindow(QMainWindow):
             act(f, "Create desktop shortcut", self.make_desktop_shortcut)
             f.addSeparator()
         act(f, "Close tab", lambda: self.close_tab(self.tabs.currentIndex()), "Ctrl+W")
-        act(f, "Quit", self.close, "Ctrl+Q")
+        act(f, "Quit", self.quit, "Ctrl+Q")
         self._deploying: set[str] = set()
         self.sync_menu = mb.addMenu("&Sync")
         self.reload_profiles()
@@ -609,6 +619,12 @@ class MainWindow(QMainWindow):
         act(v, "Transfer log…", self.show_transfer_log)
         act(v, "Show/hide server list", self.toggle_sidebar, "Ctrl+B")
         act(v, "Show/hide folder trees", self.toggle_trees, "Ctrl+T")
+        for key, label in (("notifications", "Notify when transfers finish or fail"),
+                           ("keep_in_tray", "Keep running in the tray when closed")):
+            a = v.addAction(label)
+            a.setCheckable(True)
+            a.setChecked(bool(self.settings[key]))
+            a.toggled.connect(lambda on, k=key: self._set_option(k, on))
         tm = v.addMenu("Theme")
         grp = QActionGroup(self)
         current = theme.canonical(self.settings["theme"])
@@ -1326,6 +1342,10 @@ class MainWindow(QMainWindow):
         else:
             self.show_message("Open a site tab first.", True)
 
+    def _set_option(self, key: str, on: bool) -> None:
+        self.settings[key] = on
+        self.settings.save()
+
     def tab_watch_changed(self, tab: "SiteTab") -> None:
         """A watching tab gets an eye icon, so it's visible from any tab."""
         i = self.tabs.indexOf(tab)
@@ -1413,8 +1433,85 @@ class MainWindow(QMainWindow):
             return dlg.result_policy if dlg.exec() else "cancel"
         return ask_on_ui(ask)
 
+    # ------------------------------------------------------------ notifications, taskbar, tray
+    def in_background(self) -> bool:
+        return not self.isVisible() or self.isMinimized() or QApplication.activeWindow() is None
+
+    def notify(self, title: str, text: str, error: bool = False) -> None:
+        if not (self.settings["notifications"] and self.in_background()):
+            return
+        self.tray.notify(title, text, error)
+        QApplication.alert(self)                  # flashes the taskbar button / bounces the dock icon
+
+    def _batch_tick(self) -> None:
+        if not self.batch:
+            self._batch_timer.stop()
+            return
+        summary = self.batch.finish()
+        if summary is None:
+            fraction, failed = self.batch.progress()
+            state = taskbar.PAUSED if self.engine.paused else taskbar.ERROR if failed else taskbar.NORMAL
+            taskbar.show(self, fraction, self.engine.pending(), state)
+            first = next(iter(self.batch.failures()), None)
+            if first is not None and not self._said_failure:        # don't wait for the rest to say so
+                self._said_failure = True
+                self.notify("A transfer failed", f"{first.name}: {first.error}", True)
+            return
+        self._batch_timer.stop()
+        self._said_failure = False
+        taskbar.show(self, None)
+        if not summary.worth_saying:
+            return
+        done = f"{summary.done} file(s) transferred" if summary.done else ""
+        if summary.failed:
+            why = f"{summary.first_failed}: {summary.error}"
+            self.notify(f"{summary.failed} transfer(s) failed", "\n".join(p for p in (why, done) if p), True)
+        else:
+            self.notify("Transfers finished", done)
+
+    def bring_back(self) -> None:
+        QApplication.instance().setQuitOnLastWindowClosed(True)
+        self.setWindowState(self.windowState() & ~Qt.WindowMinimized)
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def quit(self) -> None:
+        was_hidden = not self.isVisible()
+        if was_hidden:
+            self.bring_back()                     # any "are you sure?" needs to be seen
+        self._quitting = True
+        if self.close():
+            if was_hidden:
+                QApplication.instance().quit()
+        else:
+            self._quitting = False
+
+    def _session_ending(self, *_a) -> None:
+        self._quitting = True
+
+    def _stay_in_tray(self) -> bool:
+        """Closing the window: hide it and keep running? None of this without a tray."""
+        if self._quitting or self.force_quit or not self.tray.available:
+            return False
+        if self.settings["keep_in_tray"]:
+            return True
+        watching = [t for t in self.site_tabs() if t.watcher is not None]
+        if not watching:
+            return False
+        box = QMessageBox(QMessageBox.Question, "Folder watch running",
+                          f"{len(watching)} folder watch(es) are running. Keep BlamixFiles running in the "
+                          "tray so they carry on?", parent=self)
+        keep = box.addButton("Keep running", QMessageBox.AcceptRole)
+        box.addButton("Quit", QMessageBox.DestructiveRole)
+        box.exec()
+        return box.clickedButton() is keep
+
     def _job_changed(self, job: E.Job) -> None:
         self.queue.update_job(job)
+        self.batch.saw(job)
+        if self.batch and not self._batch_timer.isActive():
+            self._batch_timer.start()
         for t in self.site_tabs():
             if t.watch_items:
                 t.watch_job_changed(job)
@@ -1461,6 +1558,12 @@ class MainWindow(QMainWindow):
         style_window(self)
 
     def closeEvent(self, e):  # noqa: N802
+        if self._stay_in_tray():
+            QApplication.instance().setQuitOnLastWindowClosed(False)    # a dialog closing mustn't end us
+            e.ignore()
+            self.hide()
+            self.tray.notify("BlamixFiles is still running", "Click the tray icon to bring it back.")
+            return
         dirty = self.unsaved_editors()
         busy = self.engine.pending()
         if (dirty or busy) and not self.force_quit:
@@ -1482,4 +1585,7 @@ class MainWindow(QMainWindow):
             t.close()
         self.settings.save()
         self.engine.shutdown()
+        self._batch_timer.stop()
+        taskbar.show(self, None)
+        self.tray.close()
         super().closeEvent(e)

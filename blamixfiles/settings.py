@@ -18,6 +18,8 @@ DEFAULTS = {
     "limit_down_kb": 0,
     "verify_checksums": False, # compare SHA-256/MD5 after each transfer
     "show_tree": True,         # folder tree above each file list
+    "notifications": True,     # say when transfers finish or fail while the window is in the background
+    "keep_in_tray": False,     # closing the window leaves the app running in the tray
     "restore_tabs": True,      # reopen site tabs (and their folders) on start
     "open_tabs": [],
     "theme": "Midnight",       # a theme name or "System"

@@ -18,6 +18,7 @@
 - SOCKS5 and HTTP proxy per site, or the system setting (all protocols except SMB)
 - Import from `~/.ssh/config` (ProxyJump as jump hosts) and PuTTY; SSH host names work in quick connect and the CLI
 - Share links (S3, Dropbox, Google Drive, OneDrive, Nextcloud); S3 storage class and object versions
+- Notifications when transfers finish or fail while the window is in the background, taskbar progress, a tray menu (pause, speed limits, watches) and *keep running in the tray*
 - Quick preview (Space): pictures, the start of text files and the first page of PDFs in a side panel, for local and server files. Narrow file lists now hide Owner, Permissions and Modified before squeezing out the names
 - Fix: renaming onto a name that already exists replaced that file without asking; the app and terminal UI now refuse
 - Delete on this computer goes to the Recycle Bin / Trash (Shift+Delete is permanent); Ctrl+Z undoes renames, moves and bulk renames, on either side and in the terminal UI

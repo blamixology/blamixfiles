@@ -158,7 +158,7 @@ def queue_uploads(engine, site, root: str, remote_root: str, rel_paths: list[str
         for part in rel.split("/"):
             dst = join(dst, part)
         jobs.append(E.Job("upload", site, src, dst, size=st.st_size, mtime=st.st_mtime,
-                          policy="overwrite", make_parents=True))
+                          policy="overwrite", make_parents=True, quiet=True))
     if jobs:
         engine.add(jobs)
     return jobs

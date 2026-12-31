@@ -843,6 +843,107 @@ def test_quick_preview_of_server_and_local_files(app, window, tmp_path, monkeypa
         assert panel.isHidden()
 
 
+def test_one_notification_per_batch_and_only_in_the_background(app, window, tmp_path, monkeypatch):
+    said = []
+    away = [True]
+    monkeypatch.setattr(window.tray, "notify", lambda title, text, error=False: said.append((title, text, error)))
+    monkeypatch.setattr(window, "in_background", lambda: away[0])
+    local, root = tmp_path / "L", tmp_path / "srv"
+    local.mkdir()
+    root.mkdir()
+    for i in range(6):
+        (local / f"f{i}").write_bytes(b"x" * 2000)
+    with SFTPTestServer(root) as srv:
+        site = Site(name="web", protocol="sftp", host="127.0.0.1", port=srv.port, username=USER, password=PASSWORD)
+        window.store.upsert(site)
+        window.open_site(window.store.sites[site.id])
+        tab = window.site_tabs()[0]
+        assert wait(app, lambda: tab.remote.path == "/")
+
+        def send(names):
+            for n in names:
+                window.engine.upload(window.store.sites[site.id], str(local / n), "/")
+
+        def settled():
+            return not window.batch and not window._batch_timer.isActive()
+
+        send(["f0", "f1", "f2"])
+        assert wait(app, lambda: said and settled())
+        assert said == [("Transfers finished", "3 file(s) transferred", False)]
+
+        said.clear()
+        send(["f3"])
+        window.engine.upload(window.store.sites[site.id], str(local / "f4"), "/f0")     # f0 is a file
+        assert wait(app, lambda: (root / "f3").exists() and settled() and said, 40)
+        assert [s for s in said if s[0] == "1 transfer(s) failed"] and said[-1][2]
+        assert len([s for s in said if s[0] == "1 transfer(s) failed"]) == 1
+
+        said.clear()
+        away[0] = False                                    # the window is in front: say nothing
+        send(["f4"])
+        assert wait(app, lambda: (root / "f4").exists() and settled())
+        assert not said
+        away[0] = True
+        window.settings["notifications"] = False           # switched off
+        send(["f5"])
+        assert wait(app, lambda: (root / "f5").exists() and settled())
+        assert not said
+
+
+def test_tray_menu_and_keeping_running(app, window, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    from blamixfiles.ui.tray import Tray
+
+    def entries():
+        window.tray.fill()
+        return [a.text() for a in window.tray.menu.actions() if a.text()]
+    assert entries() == ["Show BlamixFiles", "Pause transfers", "Upload limit", "Download limit", "Quit"]
+    window.tray.menu.actions()[2].trigger()
+    assert window.engine.paused and "Resume transfers" in entries()
+    window.queue._toggle_pause()
+
+    # without a tray, closing is closing; with one, it can stay
+    assert not window._stay_in_tray()
+    monkeypatch.setattr(Tray, "available", property(lambda self: True))
+    shown = []
+    monkeypatch.setattr(window.tray, "notify", lambda *a: shown.append(a))
+    assert not window._stay_in_tray()                      # nothing running, option off
+    window.settings["keep_in_tray"] = True
+    window.close()
+    assert window.isHidden() and shown
+    window.bring_back()
+    assert window.isVisible()
+    window._quitting = True
+    assert not window._stay_in_tray()                      # File → Quit means quit
+    window._quitting = False
+    window.settings["keep_in_tray"] = False
+
+    # a running watch: asks, and the tray menu can stop it
+    local, root = tmp_path / "L", tmp_path / "srv"
+    local.mkdir()
+    root.mkdir()
+    monkeypatch.setattr(QMessageBox, "exec", lambda self: None)
+    monkeypatch.setattr(QMessageBox, "clickedButton", lambda self: self.buttons()[0])
+    with SFTPTestServer(root) as srv:
+        site = Site(name="web", protocol="sftp", host="127.0.0.1", port=srv.port, username=USER,
+                    password=PASSWORD, local_dir=str(local))
+        window.store.upsert(site)
+        window.open_site(window.store.sites[site.id])
+        tab = window.site_tabs()[0]
+        assert wait(app, lambda: tab.remote.path == "/" and tab.local.path == str(local))
+        tab.watcher = type("W", (), {"stop": lambda self: None})()
+        tab.watch_target = "L → web:/"
+        assert "Watching: web" in entries()
+        assert window._stay_in_tray()
+        sub = next(a for a in window.tray.menu.actions() if a.text() == "Watching: web").menu()
+        tab.watch_btn.blockSignals(True)
+        tab.watch_btn.setChecked(True)
+        tab.watch_btn.blockSignals(False)
+        sub.actions()[-1].trigger()
+        assert tab.watcher is None
+
+
 def test_markdown_files_show_text_side_by_side_or_preview(app, tmp_path):
     from blamixfiles.core.vfs import Entry
     from blamixfiles.ui.editor import EditorTab, is_markdown
