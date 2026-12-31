@@ -26,6 +26,11 @@ def dir_link(link, target):
         _winapi.CreateJunction(str(target), str(link))
 
 
+def remove_dir_link(link):
+    """The link only, never what it points to."""
+    (os.rmdir if os.name == "nt" else os.unlink)(link)
+
+
 def can_symlink(tmp_path) -> bool:
     try:
         os.symlink("x", tmp_path / "probe")
@@ -43,16 +48,19 @@ def test_a_looping_folder_link_uploads_once_and_ends(tmp_path):
     (src / "a").mkdir(parents=True)
     (src / "a" / "f.txt").write_text("x")
     dir_link(src / "a" / "back", src)
-    out = tmp_path / "out"
-    out.mkdir()
-    eng = E.TransferEngine(lambda s: LocalBackend(), workers=2)
-    eng.upload(Site(host="x"), str(src), str(out))
-    assert eng.wait(20)
-    assert names(out) == ["src", "src/a", "src/a/f.txt"]
-    assert [j.status for j in eng.jobs if j.name == "back"] == [E.SKIPPED]
-    eng.shutdown()
-    scanned = S.scan(LocalBackend(), str(src), [])      # sync scans end too
-    assert len(scanned) <= 3
+    try:
+        out = tmp_path / "out"
+        out.mkdir()
+        eng = E.TransferEngine(lambda s: LocalBackend(), workers=2)
+        eng.upload(Site(host="x"), str(src), str(out))
+        assert eng.wait(20)
+        assert names(out) == ["src", "src/a", "src/a/f.txt"]
+        assert [j.status for j in eng.jobs if j.name == "back"] == [E.SKIPPED]
+        eng.shutdown()
+        scanned = S.scan(LocalBackend(), str(src), [])      # sync scans end too
+        assert len(scanned) <= 3
+    finally:
+        remove_dir_link(src / "a" / "back")      # left behind, the loop breaks pytest's later temp cleanup
 
 
 @pytest.mark.parametrize("target,depth,ok", [
