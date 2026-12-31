@@ -98,7 +98,7 @@ class LocalBackend(Backend):
     def rmdir(self, path: str) -> None:
         os.rmdir(path)
 
-    def remove_tree(self, path: str) -> None:
+    def remove_tree(self, path: str, progress=None) -> None:   # (one call: progress comes per item from the caller)
         shutil.rmtree(path)
 
     def rename(self, src: str, dst: str) -> None:

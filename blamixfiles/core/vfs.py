@@ -129,13 +129,19 @@ class Backend:
     def rmdir(self, path: str) -> None:
         raise NotImplementedError
 
-    def remove_tree(self, path: str) -> None:
+    def remove_tree(self, path: str, progress=None) -> None:
+        """Delete a folder and everything in it. progress(path) is called after each removed item
+        (files and folders), from this thread; it may raise Cancelled to stop."""
         for e in self.list(path):
             if e.is_dir and not e.is_link:
-                self.remove_tree(e.path)
+                self.remove_tree(e.path, progress)
             else:
                 self.remove(e.path)
+                if progress:
+                    progress(e.path)
         self.rmdir(path)
+        if progress:
+            progress(path)
 
     def rename(self, src: str, dst: str) -> None:
         raise NotImplementedError

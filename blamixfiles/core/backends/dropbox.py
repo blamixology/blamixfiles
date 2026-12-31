@@ -78,7 +78,7 @@ class DropboxBackend(CloudBackend):
 
     rmdir = remove
 
-    def remove_tree(self, path: str) -> None:
+    def remove_tree(self, path: str, progress=None) -> None:   # (one call: progress comes per item from the caller)
         self.remove(path)                               # one call deletes a whole folder
 
     def rename(self, src: str, dst: str) -> None:

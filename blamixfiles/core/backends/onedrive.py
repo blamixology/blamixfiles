@@ -77,7 +77,7 @@ class OneDriveBackend(CloudBackend):
 
     rmdir = remove
 
-    def remove_tree(self, path: str) -> None:
+    def remove_tree(self, path: str, progress=None) -> None:   # (one call: progress comes per item from the caller)
         self.remove(path)
 
     def rename(self, src: str, dst: str) -> None:

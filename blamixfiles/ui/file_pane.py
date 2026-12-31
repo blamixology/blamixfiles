@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import threading
+import time
 
 from PySide6.QtCore import QMimeData, Qt, QUrl, Signal
 from PySide6.QtGui import QColor, QDrag, QKeySequence, QShortcut
@@ -11,7 +13,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDialog, QHBoxLa
                                QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox, QSplitter,
                                QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
-from ..core.vfs import Entry
+from ..core.vfs import Cancelled, Entry
+from .bridge import on_ui
 from .fmt import human_size, human_time
 from .folder_tree import FolderTree
 from .session import Session
@@ -227,7 +230,17 @@ class FilePane(QWidget):
         lay.addWidget(self.split, 1)
         self.status = QLabel("", objectName="Hint")
         self.status.setContentsMargins(10, 4, 10, 4)
-        lay.addWidget(self.status)
+        srow = QHBoxLayout()
+        srow.setContentsMargins(0, 0, 6, 0)
+        srow.addWidget(self.status, 1)
+        self.stop_btn = QToolButton(toolTip="Stop deleting (what's already gone stays gone)")
+        self.stop_btn.setText("Stop")
+        self.stop_btn.setToolButtonStyle(Qt.ToolButtonTextOnly)
+        self.stop_btn.clicked.connect(lambda: self._deleting is not None and self._deleting.set())
+        self.stop_btn.hide()
+        srow.addWidget(self.stop_btn)
+        lay.addLayout(srow)
+        self._deleting = None                  # threading.Event while a delete runs
 
         for key, fn in ((Qt.Key_Backspace, self.go_up), (Qt.Key_F5, self.refresh),
                         (Qt.Key_Delete, self.delete_selected), (Qt.Key_F2, self.rename_selected),
@@ -438,19 +451,104 @@ class FilePane(QWidget):
         sel = self.selected()
         if not sel:
             return
+        if self._deleting is not None:
+            self.message.emit("A delete is still running in this list.", True)
+            return
         what = sel[0].name if len(sel) == 1 else f"{len(sel)} items"
         if QMessageBox.question(self, "Delete", f"Delete {what}? This can't be undone.") != QMessageBox.Yes:
             return
         if not self._confirm_prod(f"Really delete {what} on the server"):
             return
+        stop = threading.Event()
+        state = {"count": 0, "current": "", "shown": 0.0}
+        self._deleting = stop
+        for it in self._items_for(sel):                       # waiting rows: greyed out, marked
+            it.setForeground(0, QColor(C["faint"]))
+            it.setText(4, "deleting…")
+        self._delete_bar(True, f"Deleting {what} …")
+
+        def tick(path: str) -> None:                          # worker thread: after each removed item
+            if stop.is_set():
+                raise Cancelled()
+            state["count"] += 1
+            state["current"] = path
+            now = time.monotonic()
+            if now - state["shown"] > 0.15:                   # (at most ~7 screen updates a second)
+                state["shown"] = now
+                n, cur = state["count"], path
+                on_ui(lambda: self._delete_bar(True, f"Deleting {what} …  {n} removed  ·  {cur}"))
 
         def rm(b):
-            for e in sel:
-                if e.is_dir and not e.is_link:
-                    b.remove_tree(e.path)
-                else:
-                    b.remove(e.path)
-        self.session.run(rm, lambda _: self.refresh(), self._error)
+            from ..core.errors import friendly
+            failed, gone = [], []
+            for e in sel:                                     # one failure doesn't stop the others
+                if stop.is_set():
+                    break
+                try:
+                    if e.is_dir and not e.is_link:
+                        b.remove_tree(e.path, tick)
+                    else:
+                        b.remove(e.path)
+                        tick(e.path)
+                    gone.append(e.path)
+                    on_ui(lambda p=e.path: self._drop_row(p))     # off the list as soon as it's gone
+                except Cancelled:
+                    break
+                except Exception as ex:  # noqa: BLE001
+                    if b.stat(e.path) is None:                # gone anyway (deleted meanwhile)
+                        gone.append(e.path)
+                        on_ui(lambda p=e.path: self._drop_row(p))
+                        continue
+                    failed.append((e.name, friendly(ex)))
+            return failed, gone
+
+        def done(result) -> None:
+            failed, gone = result
+            self._deleting = None
+            self._delete_bar(False)
+            self.refresh()
+            n = state["count"]
+            if stop.is_set():
+                self.message.emit(f"Delete stopped: {n} item(s) removed, the rest is still there", True)
+                return
+            if not failed:
+                self.message.emit(f"Deleted {what}" + (f" ({n} items)" if n > len(sel) else ""), False)
+                return
+            lines = "\n".join(f"• {name}: {why}" for name, why in failed[:15])
+            more = f"\n… and {len(failed) - 15} more" if len(failed) > 15 else ""
+            QMessageBox.warning(self, "Delete", f"Couldn't delete {len(failed)} of {len(sel)}:\n\n{lines}{more}")
+            self._error(f"Delete failed: {failed[0][1]}")
+
+        def failed_all(msg: str) -> None:
+            self._deleting = None
+            self._delete_bar(False)
+            self.refresh()
+            QMessageBox.warning(self, "Delete", msg)
+            self._error(msg)
+        self.session.run(rm, done, failed_all)
+
+    def _items_for(self, entries) -> list:
+        paths = {e.path for e in entries}
+        return [self.tree.topLevelItem(i) for i in range(self.tree.topLevelItemCount())
+                if isinstance(self.tree.topLevelItem(i), _Item) and self.tree.topLevelItem(i).entry.path in paths]
+
+    def _drop_row(self, path: str) -> None:
+        for i in range(self.tree.topLevelItemCount()):
+            it = self.tree.topLevelItem(i)
+            if isinstance(it, _Item) and it.entry.path == path:
+                self.tree.takeTopLevelItem(i)
+                self.entries = [e for e in self.entries if e.path != path]
+                return
+
+    def _delete_bar(self, on: bool, text: str = "") -> None:
+        """The status line under the list while a delete runs, with a Stop button."""
+        if on:
+            self.status.setText(text)
+            self.status.setToolTip(text)
+            self.stop_btn.show()
+        else:
+            self.stop_btn.hide()
+            self.status.setToolTip("")
 
     def chmod_selected(self) -> None:
         sel = self.selected()

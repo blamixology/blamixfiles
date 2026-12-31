@@ -201,7 +201,7 @@ class S3Backend(Backend):
             raise BackendError("Folder is not empty")
         self._call(self.client.delete_object, path, Bucket=bucket, Key=key.rstrip("/") + "/")
 
-    def remove_tree(self, path: str) -> None:
+    def remove_tree(self, path: str, progress=None) -> None:   # (one call: progress comes per item from the caller)
         bucket, key = self._split(path)
         if not key:
             raise BackendError("Deleting a whole bucket isn't allowed from here: empty it first, "

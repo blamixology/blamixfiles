@@ -107,3 +107,4 @@ folder watches; SSH key setup (also `keygen` / `copy-id`); diagnostics and crash
 "Open in BlamixShell" for SSH sites (site list and server list right-click; needs BlamixShell 1.17 or newer).
 Editor: Markdown files can be shown as text, side by side with the formatted page, or only the page (like BlamixShell).
 New file… in the file lists (right-click or the toolbar): creates an empty file and opens it in the editor.
+Delete shows live progress (items removed, the current one, a Stop button), drops items from the list as they go, and shows a dialog when something can't be deleted; FTP also removes hidden files the server doesn't list.

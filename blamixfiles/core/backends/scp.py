@@ -158,7 +158,7 @@ class SCPBackend(Backend):
     def rmdir(self, path: str) -> None:
         self.run(f"rmdir -- {_q(path)}")
 
-    def remove_tree(self, path: str) -> None:
+    def remove_tree(self, path: str, progress=None) -> None:   # (one call: progress comes per item from the caller)
         if path.rstrip("/") in ("", "/"):
             raise BackendError("Refusing to delete /")
         self.run(f"rm -rf -- {_q(path)}")

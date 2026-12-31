@@ -177,7 +177,7 @@ class WebDAVBackend(Backend):
     def rmdir(self, path: str) -> None:
         self._req("DELETE", path.rstrip("/") + "/")
 
-    def remove_tree(self, path: str) -> None:       # DELETE on a collection is recursive
+    def remove_tree(self, path: str, progress=None) -> None:   # DELETE on a collection is recursive: one call
         if path.rstrip("/") in ("", "/"):
             raise BackendError("Refusing to delete the whole share")
         self._req("DELETE", path.rstrip("/") + "/")

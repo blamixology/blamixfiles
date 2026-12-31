@@ -730,3 +730,83 @@ def test_new_file_creates_and_opens_it(app, tmp_path, monkeypatch, proto):
             win.engine.cancel()
             tab.close()
             win.engine.shutdown()
+
+
+def test_delete_shows_progress_can_stop_and_reports_failures(app, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    from blamixfiles.core.backends.ftp import FTPBackend
+    from blamixfiles.ui.main_window import MainWindow
+    root = tmp_path / "srv"
+    (root / "big").mkdir(parents=True)
+    for i in range(60):
+        (root / "big" / f"f{i:02}.txt").write_text("x")
+    (root / "big" / ".htaccess").write_text("hidden")
+    (root / "one.txt").write_text("x")
+    (root / "two.txt").write_text("x")
+    slow = FTPBackend.remove
+
+    def slow_remove(self, path):                         # a slow server: ~20 ms per file
+        time.sleep(0.02)
+        return slow(self, path)
+    monkeypatch.setattr(FTPBackend, "remove", slow_remove)
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.Yes))
+    warnings = []
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: warnings.append(a[2])))
+    with FTPTestServer(root) as srv:
+        store = Store(Vault.create(tmp_path / "v.bfv", "pw", n_log2=10), {})
+        site = Site(name="ftp", protocol="ftp", host="127.0.0.1", port=srv.port, username=USER, password=PASSWORD,
+                    local_dir=str(tmp_path))
+        store.upsert(site)
+        win = MainWindow(store, Settings())
+        win.show()
+        win.open_site(store.sites[site.id])
+        tab = win.site_tabs()[0]
+        pane = tab.remote
+        try:
+            assert wait(app, lambda: {e.name for e in pane.entries} >= {"big", "one.txt", "two.txt"})
+
+            def select(*names):
+                pane.tree.clearSelection()
+                for i in range(pane.tree.topLevelItemCount()):
+                    it = pane.tree.topLevelItem(i)
+                    if getattr(it, "entry", None) is not None and it.entry.name in names:
+                        it.setSelected(True)
+
+            # live progress, then the folder leaves the list (hidden file included)
+            select("big", "one.txt")
+            pane.delete_selected()
+            seen = []
+            assert wait(app, lambda: (seen.append(pane.status.text()) or "removed" in pane.status.text()), 10)
+            assert not pane.stop_btn.isHidden()
+            assert wait(app, lambda: pane._deleting is None, 20)
+            assert not (root / "big").exists() and not (root / "one.txt").exists() and not warnings
+            assert any("removed" in t for t in seen) and pane.stop_btn.isHidden()
+            assert wait(app, lambda: "big" not in {e.name for e in pane.entries})
+
+            # Stop: what's gone stays gone, the rest stays, no error dialog
+            (root / "big2").mkdir()
+            for i in range(80):
+                (root / "big2" / f"g{i:02}.txt").write_text("x")
+            pane.refresh()
+            assert wait(app, lambda: "big2" in {e.name for e in pane.entries})
+            select("big2")
+            pane.delete_selected()
+            assert wait(app, lambda: "removed" in pane.status.text(), 10)
+            pane.stop_btn.click()
+            assert wait(app, lambda: pane._deleting is None, 20)
+            left = len(list((root / "big2").iterdir()))
+            assert 0 < left < 80 and not warnings
+
+            # a failure is shown, not just written in the status line
+            monkeypatch.setattr(FTPBackend, "remove", lambda self, p: (_ for _ in ()).throw(
+                __import__("ftplib").error_perm("550 Permission denied")))
+            select("two.txt")
+            pane.delete_selected()
+            assert wait(app, lambda: warnings, 10)
+            assert "two.txt" in warnings[0] and "Permission denied" in warnings[0]
+            assert (root / "two.txt").exists()
+        finally:
+            win.engine.cancel()
+            tab.close()
+            win.engine.shutdown()

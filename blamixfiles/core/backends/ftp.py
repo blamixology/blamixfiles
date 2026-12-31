@@ -394,6 +394,39 @@ class FTPBackend(Backend):
     def rmdir(self, path: str) -> None:
         self.ftp.rmd(path)
 
+    def remove_tree(self, path: str, progress=None) -> None:
+        """Like the generic one, plus: many servers don't list hidden files (.htaccess, .env) even with
+        LIST -a, so RMD then fails with "not empty". Ask for the names with NLST -a and try once more."""
+        try:
+            return super().remove_tree(path, progress)
+        except ftplib.error_perm as e:
+            if not str(e).startswith("550"):
+                raise
+            first = e
+        names: list[str] = []
+        for cmd in (f"NLST -a {path}", f"NLST {path}"):
+            lines: list[str] = []
+            try:
+                self.ftp.retrlines(cmd, lines.append)
+            except ftplib.error_perm:
+                continue
+            names = [ln.strip().rstrip("/").rsplit("/", 1)[-1] for ln in lines if ln.strip()]
+            break
+        leftovers = [n for n in names if n not in (".", "..")]
+        if not leftovers:
+            raise first
+        for n in leftovers:
+            child = self.join(path, n)
+            try:
+                self.ftp.delete(child)
+                if progress:
+                    progress(child)
+            except ftplib.error_perm:
+                self.remove_tree(child, progress)        # a hidden folder
+        self.ftp.rmd(path)
+        if progress:
+            progress(path)
+
     def rename(self, src: str, dst: str) -> None:
         self.ftp.rename(src, dst)
 
