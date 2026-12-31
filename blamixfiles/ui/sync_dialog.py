@@ -270,6 +270,7 @@ class SyncDialog(QDialog):
                     and deletes[0].kind == S.DELETE_REMOTE else "")
             if QMessageBox.warning(self, "Delete files?",
                                    f"This deletes {len(deletes)} item(s) {where}:\n\n{sample}{warn}\n\n"
+                                   "They are deleted after all transfers have succeeded. "
                                    "This can't be undone. Continue?",
                                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
                 return
@@ -283,14 +284,27 @@ class SyncDialog(QDialog):
 
     def _applied(self, jobs) -> None:
         n = len(jobs)
-        self.win.show_message(f"Sync: {n} transfer(s) queued" if n else "Sync: done", False)
-        if n and (self.after_command.strip() or self.webhook_url.strip()):
-            name = self.profile_name or f"{self.site.label} sync"
-            info = {"site": self.site.label, "local": self.local_dir.text().strip(),
-                    "remote": self.remote_dir.text().strip()}
-            self.win.after_transfers(self.site, jobs, name, self.after_command, self.webhook_url, info)
-        self.tab.local.refresh()
-        self.tab.remote.refresh()
+        deletes = len(S.pending_deletes(self.plan))
+        text = f"Sync: {n} transfer(s) queued" if n else "Sync: done"
+        if n and deletes:
+            text += f"; {deletes} item(s) will be deleted when they have succeeded"
+        self.win.show_message(text, False)
+        hooks = None
+        if self.after_command.strip() or self.webhook_url.strip():
+            hooks = (self.profile_name or f"{self.site.label} sync", self.after_command, self.webhook_url,
+                     {"site": self.site.label, "local": self.local_dir.text().strip(),
+                      "remote": self.remote_dir.text().strip()})
+        tab = self.tab
+
+        def refresh() -> None:
+            try:
+                tab.local.refresh()
+                tab.remote.refresh()
+            except RuntimeError:          # the tab was closed meanwhile
+                pass
+        if deletes or (n and hooks):
+            self.win.after_sync(self.plan, self.site, jobs, hooks, refresh)
+        refresh()
         self.accept()
 
     # ------------------------------------------------------------ hooks

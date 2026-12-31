@@ -117,7 +117,7 @@ else changed the file meanwhile. On 2FA SSH servers you enter the code once; tra
 
 - **Compare & sync:** pick two folders, see every change before it happens (upload, download, create,
   delete, conflicts), untick what you don't want, apply. One-way or both ways, by time and size, size only
-  or content; mirror mode deletes extras only when you ask for it
+  or content; mirror mode deletes extras only when you ask for it, and only after every transfer has succeeded
 - **Profiles:** save a sync and run it again from the Sync menu or `blamixfiles sync "Deploy web"`
 - **Scheduled syncs:** Sync → *Schedule profile* runs a profile daily or every few hours with the app
   closed (Windows Task Scheduler / cron); *After sync…* runs a command or calls a webhook when it's done

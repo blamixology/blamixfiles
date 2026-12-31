@@ -210,7 +210,7 @@ def test_sync_dialog_preview_apply_and_profile(app, window, tmp_path, monkeypatc
         dlg.apply()
         assert wait(app, lambda: (root / "www" / "css" / "app.css").exists() and window.engine.pending() == 0)
         assert "PRODUCTION" in warned[0] and "stale.html" in warned[0]
-        assert not (root / "www" / "stale.html").exists()
+        assert wait(app, lambda: not (root / "www" / "stale.html").exists())      # deleted afterwards
 
         # save as a profile, then run it again from the Sync menu: nothing left to do
         monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: ("Deploy web", True)))

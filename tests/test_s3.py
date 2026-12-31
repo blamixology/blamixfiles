@@ -74,7 +74,9 @@ def test_engine_and_sync_with_s3(s3, tmp_path):
     plan = S.compare(S.scan(LocalBackend(), str(local), opt.excludes), S.scan(b, "/photos/www", opt.excludes),
                      str(local), "/photos/www", opt)
     eng = E.TransferEngine(lambda s: open_backend(s), workers=3)
-    S.apply(plan, site, eng, b, LocalBackend())
+    jobs = S.apply(plan, site, eng, b, LocalBackend())
+    assert eng.wait(30)
+    assert not S.finish(plan, jobs, site, eng.connector, LocalBackend()).errors
     assert eng.wait(30) and all(j.status == E.DONE for j in eng.jobs), [j.error for j in eng.jobs]
     assert b.read_bytes("/photos/www/css/app.css") == b"body{}" and b.stat("/photos/www/stale.html") is None
     again = S.compare(S.scan(LocalBackend(), str(local), opt.excludes), S.scan(b, "/photos/www", opt.excludes),

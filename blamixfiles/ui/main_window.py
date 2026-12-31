@@ -786,32 +786,34 @@ class MainWindow(QMainWindow):
             for p in profiles:
                 dm.addAction(p["name"], lambda p=p: self._delete_profile(p["name"]))
 
-    def after_transfers(self, site, jobs: list, name: str, command: str, webhook: str, info: dict) -> None:
-        """Run a sync profile's hooks once its transfers (and the files in its folders) are finished."""
+    def after_sync(self, plan, site, jobs: list, hooks: tuple | None, refresh) -> None:
+        """Once a sync's transfers have ended: run its deletes (only if all succeeded), then the
+        profile's hooks. hooks = (name, command, webhook, info) or None."""
         from ..core import sync as S
-        started = time.time() - 1
-        ids = {j.id for j in jobs}
-        timer = QTimer(self, interval=1000)
-
-        def mine(j) -> bool:
-            return j.id in ids or (j.site.id == site.id and j.kind in ("upload", "download")
-                                   and (j.started or 0) >= started)
+        from ..core.backends.local import LocalBackend
+        timer = QTimer(self, interval=500)
 
         def check() -> None:
-            ours = [j for j in self.engine.jobs if mine(j)]
-            if any(j.status in (E.QUEUED, E.RUNNING) for j in ours):
+            if any(j.status in (E.QUEUED, E.RUNNING) for j in jobs):
                 return
             timer.stop()
             timer.deleteLater()
-            files = [j for j in ours if not j.is_dir]
-            failed = sum(j.status == E.FAILED for j in files)
-            result = dict(info, status="failed" if failed else "ok", files=sum(j.status == E.DONE for j in files),
-                          bytes=sum(j.size for j in files if j.status == E.DONE), failed=failed)
 
             def work() -> None:
+                cleanup = S.finish(plan, jobs, site, self.engine.connector, LocalBackend())
+                problem = bool(cleanup.skipped or cleanup.errors)
+                if cleanup.deleted or problem:
+                    on_ui(lambda: (self.show_message(f"Sync: {cleanup.summary()}", problem), refresh()))
+                if hooks is None:
+                    return
+                name, command, webhook, info = hooks
+                failed = sum(j.status != E.DONE for j in jobs)
+                result = dict(info, status="failed" if failed or problem else "ok",
+                              files=sum(j.status == E.DONE for j in jobs),
+                              bytes=sum(j.size for j in jobs if j.status == E.DONE), failed=failed)
                 notes = S.run_hooks(name, command, webhook, result)
                 on_ui(lambda: self.show_message(f"After sync “{name}”: " + "; ".join(notes)))
-            threading.Thread(target=work, daemon=True, name="sync-hooks").start()
+            threading.Thread(target=work, daemon=True, name="sync-finish").start()
         timer.timeout.connect(check)
         timer.start()
 

@@ -17,7 +17,8 @@ import posixpath
 from dataclasses import asdict, dataclass, field
 from typing import Callable
 
-from .engine import Job, TransferEngine
+from .engine import DONE, Job, TransferEngine
+from .errors import friendly
 from .partial import is_part
 from .vfs import Backend, Cancelled, Entry
 
@@ -252,11 +253,10 @@ def remote_path(root: str, rel: str) -> str:
     return posixpath.join(root.rstrip("/") or "/", rel)
 
 
-def apply(plan: Plan, site, engine: TransferEngine, remote: Backend, local: Backend,
-          confirm_deletes: bool = True) -> list[Job]:
-    """Create folders and delete (mirror) right away, queue the transfers.
-    Returns the queued jobs. `remote`/`local` are connected backends used for the
-    folder and delete operations (transfers use the engine's own connections)."""
+def apply(plan: Plan, site, engine: TransferEngine, remote: Backend, local: Backend) -> list[Job]:
+    """Create folders and queue the transfers; returns the queued jobs. Nothing is deleted here:
+    call finish() with these jobs once they have all ended. `remote`/`local` are connected
+    backends used for the folders (transfers use the engine's own connections)."""
     enabled = [a for a in plan.actions if a.enabled]
     for a in enabled:                       # folders first, parents before children
         if a.kind == MKDIR_REMOTE:
@@ -275,14 +275,83 @@ def apply(plan: Plan, site, engine: TransferEngine, remote: Backend, local: Back
                             mtime=a.remote.mtime, policy="overwrite", make_parents=True))
     if jobs:
         engine.add(jobs)
-    for a in reversed(enabled):             # deepest first
-        if a.kind == DELETE_REMOTE:
-            p = remote_path(plan.remote_root, a.rel)
-            remote.remove_tree(p) if a.is_dir and not a.remote.is_link else remote.remove(p)
-        elif a.kind == DELETE_LOCAL:
-            p = local_path(plan.local_root, a.rel)
-            local.remove_tree(p) if a.is_dir and not a.local.is_link else local.remove(p)
     return jobs
+
+
+@dataclass
+class Cleanup:
+    """What finish() did with the plan's deletes."""
+    deleted: list[str] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+    skipped: str = ""                       # why nothing was deleted ("" = the deletes ran)
+
+    def summary(self) -> str:
+        if self.skipped:
+            return self.skipped
+        text = f"{len(self.deleted)} item(s) deleted"
+        if self.errors:
+            text += f", {len(self.errors)} could not be deleted: {self.errors[0]}"
+        return text
+
+
+def pending_deletes(plan: Plan) -> list[Action]:
+    return [a for a in plan.actions if a.enabled and a.kind in DELETES]
+
+
+def finish(plan: Plan, jobs: list[Job], site, connector: Callable[[object], Backend], local: Backend) -> Cleanup:
+    """Run the plan's deletes, but only if every transfer of the plan succeeded: a mirror must
+    not remove the old files when their replacements didn't arrive.
+
+    Connects with `connector(site)` (the transfers may have outlived the scan's connection)."""
+    out = Cleanup()
+    deletes = pending_deletes(plan)
+    if not deletes:
+        return out
+    bad = sum(j.status != DONE for j in jobs)
+    if bad:
+        out.skipped = (f"Nothing was deleted: {bad} of {len(jobs)} transfer(s) didn't finish. "
+                       "Run the sync again once they can.")
+        return out
+    # names the transfers wrote, ignoring case: see _same_file
+    written = set()
+    for a in plan.actions:
+        if a.enabled and a.kind not in DELETES and a.kind != CONFLICT:
+            parts = a.rel.split("/")
+            written.update("/".join(parts[:i + 1]).casefold() for i in range(len(parts)))
+    remote = None
+    try:
+        for a in reversed(deletes):         # deepest first
+            try:
+                if a.kind == DELETE_REMOTE:
+                    remote = remote or connector(site)
+                    b, p, entry = remote, remote_path(plan.remote_root, a.rel), a.remote
+                else:
+                    b, p, entry = local, local_path(plan.local_root, a.rel), a.local
+                if a.rel.casefold() in written and _same_file(b, p):
+                    continue
+                if a.is_dir and not entry.is_link:
+                    b.remove_tree(p)
+                else:
+                    b.remove(p)
+                out.deleted.append(a.rel)
+            except Exception as e:  # noqa: BLE001 (reported; the other deletes still run)
+                out.errors.append(f"{a.rel}: {friendly(e)}")
+    finally:
+        if remote is not None:
+            try:
+                remote.close()
+            except Exception:
+                pass
+    return out
+
+
+def _same_file(b: Backend, path: str) -> bool:
+    """A delete whose name differs from a transferred one only by case ("readme.md" / "Readme.md").
+    On a case-insensitive disk that is the file just written, so it must stay; it is a separate
+    file only when the folder lists both names."""
+    name = b.basename(path)
+    names = [e.name for e in b.list(b.parent(path))]
+    return not (name in names and any(n != name and n.casefold() == name.casefold() for n in names))
 
 
 # ------------------------------------------------------------------ saved profiles

@@ -109,8 +109,10 @@ def test_second_run_is_a_no_op(trees, tmp_path):
     eng = E.TransferEngine(lambda s: LocalBackend(), workers=2)
     site = Site(host="local")
     p = plan_for(L, R, direction="upload", mirror=True)
-    S.apply(p, site, eng, lb, lb)
+    jobs = S.apply(p, site, eng, lb, lb)
     assert eng.wait(20) and all(j.status == E.DONE for j in eng.jobs)
+    assert (R / "only-there.txt").exists()                    # not before the transfers are through
+    assert S.finish(p, jobs, site, lambda s: lb, lb).deleted
     again = plan_for(L, R, direction="upload", mirror=True)
     assert again.actions == [], again.summary()
     assert (R / "sub" / "deep" / "new.css").read_text() == "body{}"
@@ -126,8 +128,9 @@ def test_disabled_actions_are_skipped(trees):
     for a in p.actions:
         if a.kind == S.DELETE_REMOTE or a.rel == "edited.php":
             a.enabled = False
-    S.apply(p, Site(host="x"), eng, lb, lb)
+    jobs = S.apply(p, Site(host="x"), eng, lb, lb)
     eng.wait(20)
+    S.finish(p, jobs, Site(host="x"), lambda s: lb, lb)
     assert (R / "only-there.txt").exists() and (R / "edited.php").read_text() == "v1"
     eng.shutdown()
 
@@ -154,8 +157,10 @@ def test_sync_against_real_server(tmp_path, proto):
         plan = S.compare(loc, rem, str(L), "/www", opt)
         assert plan.counts() == {"mkdir-remote": 2, "upload": 3, "delete-remote": 1}
         eng = E.TransferEngine(lambda s: open_backend(s), workers=3)
-        S.apply(plan, site, eng, remote, LocalBackend())
+        jobs = S.apply(plan, site, eng, remote, LocalBackend())
         assert eng.wait(20) and all(j.status == E.DONE for j in eng.jobs), [j.error for j in eng.jobs]
+        cleanup = S.finish(plan, jobs, site, eng.connector, LocalBackend())
+        assert cleanup.deleted == ["stale.html"] and not cleanup.errors
         assert (root / "www" / "css" / "app.css").read_text() == "body{}"
         assert not (root / "www" / "stale.html").exists()
         again = S.compare(S.scan(LocalBackend(), str(L), opt.excludes), S.scan(remote, "/www", opt.excludes),
@@ -178,3 +183,62 @@ def test_profiles_in_vault(tmp_path):
     assert loaded.options.mirror and loaded.remote_dir == "/var/www"
     again.delete(site.id)                            # deleting the site drops its profiles
     assert again.find_profile("Deploy site") is None
+
+
+@pytest.mark.parametrize("how", ["failed", "cancelled"])
+def test_nothing_is_deleted_when_a_transfer_does_not_succeed(trees, how):
+    L, R = trees
+    lb = LocalBackend()
+
+    def connector(s):
+        b = LocalBackend()
+        if how == "failed":
+            def refuse(*a, **k):
+                raise PermissionError("disk full")
+            b.upload = refuse
+        return b
+    eng = E.TransferEngine(connector, workers=2)
+    if how == "cancelled":
+        eng.set_paused(True)
+    p = plan_for(L, R, direction="upload", mirror=True)
+    jobs = S.apply(p, Site(host="x"), eng, lb, lb)
+    if how == "cancelled":
+        eng.cancel()
+    assert eng.wait(20)
+    cleanup = S.finish(p, jobs, Site(host="x"), lambda s: lb, lb)
+    assert "Nothing was deleted" in cleanup.skipped and not cleanup.deleted
+    assert (R / "only-there.txt").exists() and (R / "old-dir" / "a.txt").exists()
+    eng.shutdown()
+
+
+def test_case_only_rename_does_not_delete_the_new_file(tmp_path):
+    L, R = tmp_path / "L", tmp_path / "R"
+    write(L / "Readme.md", "new text here")
+    write(R / "readme.md", "old")
+    lb = LocalBackend()
+    eng = E.TransferEngine(lambda s: LocalBackend(), workers=1)
+    p = plan_for(L, R, direction="upload", mirror=True)
+    assert kinds(p) == {("upload", "Readme.md"), ("delete-remote", "readme.md")}
+    jobs = S.apply(p, Site(host="x"), eng, lb, lb)
+    assert eng.wait(20)
+    S.finish(p, jobs, Site(host="x"), lambda s: lb, lb)
+    # one file on Windows/macOS, two on Linux where the old one is then really gone
+    assert [f.read_text() for f in R.iterdir()] == ["new text here"]
+    eng.shutdown()
+
+
+def test_a_file_is_not_done_before_its_checksum(tmp_path):
+    src = tmp_path / "a.txt"
+    src.write_text("x")
+    (tmp_path / "out").mkdir()
+    seen = []
+
+    class Checked(LocalBackend):
+        def checksum(self, path, algos=("sha256", "md5")):
+            seen.append(job.status)
+            return "sha256", "0" * 64                  # never matches
+    eng = E.TransferEngine(lambda s: Checked(), workers=1, verify=True)
+    job = eng.upload(Site(host="x"), str(src), str(tmp_path / "out"))
+    assert eng.wait(20)
+    assert seen == [E.RUNNING] and job.status == E.FAILED
+    eng.shutdown()

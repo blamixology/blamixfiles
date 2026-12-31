@@ -109,3 +109,4 @@ Editor: Markdown files can be shown as text, side by side with the formatted pag
 New file… in the file lists (right-click or the toolbar): creates an empty file and opens it in the editor.
 Delete shows live progress (items removed, the current one, a Stop button), drops items from the list as they go, and shows a dialog when something can't be deleted; FTP also removes hidden files the server doesn't list.
 Transfers are written to a `.blamixfiles-part` file and renamed when complete; resume starts over when the source changed; half files are no longer synced.
+Mirror sync deletes only after all transfers succeeded (nothing is deleted if one failed or was cancelled); a case-only rename no longer risks deleting the new file.

@@ -424,8 +424,12 @@ class TransferEngine:
                 else:
                     self._download_file(job, b)
                 job.error = ""
-                if self.verify and job.status == DONE and not job.is_dir and job.kind != "relay":
-                    self._verify(job, b)
+                # a file is only DONE after its checksum: whoever waits for it must not see it earlier
+                if job.status == RUNNING:
+                    if self.verify:
+                        self._verify(job, b)
+                    if job.status == RUNNING:
+                        job.status = DONE
                 return
             except Cancelled:
                 job.status = CANCELLED
@@ -663,7 +667,6 @@ class TransferEngine:
                 b.set_mtime(job.dst, st.st_mtime)
             except Exception:
                 pass
-        job.status = DONE
 
     def _send(self, job: Job, b: Backend, path: str, offset: int) -> None:
         with open(job.src, "rb") as f:
@@ -750,4 +753,3 @@ class TransferEngine:
                 os.utime(dst, (job.mtime, job.mtime))
             except OSError:
                 pass
-        job.status = DONE

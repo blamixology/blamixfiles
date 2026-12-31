@@ -89,6 +89,20 @@ def test_cli_sync(tmp_path, capsys, monkeypatch):
         import json
         assert code == 0 and json.loads(out)["actions"] == []     # in sync now
 
+        # an upload that fails keeps the old files, and the run reports it
+        (root / "www" / "old.txt").write_text("old")
+        (local / "new.js").write_text("new")
+        from blamixfiles.core.backends.sftp import SFTPBackend
+
+        def refuse(*a, **k):
+            raise PermissionError("disk full")
+        with monkeypatch.context() as m:
+            m.setattr(SFTPBackend, "upload", refuse)
+            code, out, _ = run(capsys, "sync", "deploy", "--yes", "--json")
+        doc = json.loads(out)
+        assert code == 1 and doc["deleted"] == [] and "Nothing was deleted" in doc["deletes_skipped"]
+        assert (root / "www" / "old.txt").exists()
+
         code, out, _ = run(capsys, "profiles")
         assert "deploy" in out and "[mirror]" in out
 

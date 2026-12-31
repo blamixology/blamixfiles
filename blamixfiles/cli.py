@@ -377,7 +377,7 @@ def cmd_ls(a) -> int:
 
 
 def _run(jobs_fn, policy: str, quiet: bool, limit_kb: int = 0, verify: bool = False,
-         as_json: bool = False, extra: dict | None = None, on_done=None) -> int:
+         as_json: bool = False, extra: dict | None = None, on_done=None, finish=None) -> int:
     """Run queued transfers. With as_json the only output is one JSON document on stdout."""
     quiet = quiet or as_json
 
@@ -410,8 +410,19 @@ def _run(jobs_fn, policy: str, quiet: bool, limit_kb: int = 0, verify: bool = Fa
     done = [j for j in eng.jobs if j.status == E.DONE and not j.is_dir]
     skipped = [j for j in eng.jobs if j.status == E.SKIPPED and not j.is_dir]
     total = sum(j.size for j in done)
+    cleanup = finish(eng.connector) if finish is not None else None       # a sync's deletes come last
+    if cleanup is not None:
+        if not as_json:
+            if not quiet:
+                for rel in cleanup.deleted:
+                    print(f"✔ deleted {rel}")
+            for problem in ([cleanup.skipped] if cleanup.skipped else cleanup.errors):
+                print(f"✖ {problem}", file=sys.stderr)
+        extra = dict(extra or {}, deleted=cleanup.deleted, delete_errors=cleanup.errors,
+                     deletes_skipped=cleanup.skipped)
+    bad_cleanup = cleanup is not None and bool(cleanup.errors or cleanup.skipped)
     if on_done is not None:
-        hooks = on_done({"status": "failed" if failed else "ok", "files": len(done), "bytes": total,
+        hooks = on_done({"status": "failed" if failed or bad_cleanup else "ok", "files": len(done), "bytes": total,
                          "failed": len(failed)})
         if hooks and not as_json:
             for h in hooks:
@@ -425,7 +436,7 @@ def _run(jobs_fn, policy: str, quiet: bool, limit_kb: int = 0, verify: bool = Fa
         print(json.dumps(doc, indent=2))
     elif not quiet:
         print(f"{len(done)} file(s), {total / 1e6:.1f} MB" + (f", {len(failed)} failed" if failed else ""))
-    return 1 if failed else 0
+    return 1 if failed or bad_cleanup else 0
 
 
 def cmd_get(a) -> int:
@@ -623,8 +634,10 @@ def cmd_sync(a) -> int:
             def on_done(result):
                 result.update(site=site.label, local=os.path.abspath(local_root), remote=remote_root)
                 return S.run_hooks(hooks.name, hooks.after_command, hooks.webhook_url, result)
-        return _run(lambda eng: S.apply(plan, site, eng, b, LocalBackend()), "overwrite", a.quiet, a.limit,
-                    a.verify, a.json, extra=doc, on_done=on_done)
+        queued = []
+        return _run(lambda eng: queued.extend(S.apply(plan, site, eng, b, LocalBackend())), "overwrite",
+                    a.quiet, a.limit, a.verify, a.json, extra=doc, on_done=on_done,
+                    finish=lambda connector: S.finish(plan, queued, site, connector, LocalBackend()))
     finally:
         b.close()
 
