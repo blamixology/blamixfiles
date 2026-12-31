@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import os
+import threading
+import time
 
 import pytest
 
@@ -697,3 +699,31 @@ def test_sftp_stat_says_when_something_is_a_link():
     b = SFTPBackend(Site(host="x"))
     b.sftp = Fake()
     assert b.stat("/link").is_link and not b.stat("/plain").is_link
+
+
+def test_jobs_with_the_same_target_never_run_together(tmp_path):
+    """Duplicate pressed twice queues two copies to one name: run together they could leave none."""
+    import collections
+
+    running, worst = collections.Counter(), collections.Counter()
+    lock = threading.Lock()
+
+    class Watched(E.TransferEngine):
+        def _run(self, job, conns):
+            with lock:
+                running[job.dst] += 1
+                worst[job.dst] = max(worst[job.dst], running[job.dst])
+                worst["all"] = max(worst["all"], sum(running.values()))
+            time.sleep(0.2)
+            with lock:
+                running[job.dst] -= 1
+            job.status = E.DONE
+
+    site = Site(name="s", parallel=4)
+    eng = Watched(lambda s: None, workers=4)
+    try:
+        eng._add([E.Job("relay", site, "/a", dst, dst_site=site) for dst in ("/x", "/x", "/x", "/y")])
+        assert eng.wait(20)
+    finally:
+        eng.shutdown()
+    assert worst["/x"] == 1 and all(j.status == E.DONE for j in eng.jobs)

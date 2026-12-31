@@ -232,6 +232,7 @@ class TransferEngine:
         self._stop = False
         self._paused = False
         self._running_per_site: dict[str, int] = {}
+        self._writing: set[tuple[str, str]] = set()      # targets of the running jobs (see _target)
         self._last_emit: dict[int, float] = {}
         self._threads = [threading.Thread(target=self._worker, name=f"transfer-{i}", daemon=True)
                          for i in range(max(1, workers))]
@@ -465,9 +466,19 @@ class TransferEngine:
                 bucket.rate = kb * 1024
         return bucket
 
+    @staticmethod
+    def _target(job: Job) -> tuple[str, str]:
+        """What a job writes. Two jobs with the same target never run at once: they would share the
+        part file and could remove each other's result (e.g. Duplicate pressed twice)."""
+        if job.kind == "download":
+            return "", os.path.normcase(job.dst)
+        return (job.dst_site if job.kind == "relay" else job.site).id, job.dst
+
     def _next_job(self) -> Job | None:
         best = None
         for j in self._heads():
+            if self._target(j) in self._writing:
+                continue                       # comes once the other one has finished
             sid = j.site.id
             outage = self._outages.get(sid)
             if outage is not None:             # one transfer at a time tries whether the server is back
@@ -489,6 +500,8 @@ class TransferEngine:
                     if self._stop:
                         return
                     job.status = RUNNING
+                    target = self._target(job)
+                    self._writing.add(target)
                     if job.waiting:
                         job.waiting, job.error = False, ""
                     job.started = job.started or time.time()
@@ -499,6 +512,7 @@ class TransferEngine:
                 finally:
                     with self._cv:
                         self._running_per_site[job.site.id] -= 1
+                        self._writing.discard(target)
                         if job.status in (DONE, SKIPPED):
                             self._outages.pop(job.site.id, None)
                         if job.status in FINISHED:

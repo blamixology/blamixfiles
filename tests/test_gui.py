@@ -1296,9 +1296,11 @@ def test_sync_backup_and_undo_from_the_menu(app, window, tmp_path, monkeypatch):
         dlg = SyncDialog(window, tab, profile, auto_compare=True)
         assert dlg.backup.isChecked()
         assert wait(app, lambda: dlg.plan is not None), dlg.summary.text()
-        def text():      # the file is briefly gone while the old one moves to the backup folder
-            page = root / "www" / "page.html"
-            return page.read_text() if page.exists() else None
+        def text():      # the file is briefly gone (or, on Windows, locked) while it is moved
+            try:
+                return (root / "www" / "page.html").read_text()
+            except (FileNotFoundError, PermissionError):
+                return None
 
         dlg.apply()
         assert wait(app, lambda: text() == "the new page")

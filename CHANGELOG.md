@@ -20,6 +20,7 @@
 - Share links (S3, Dropbox, Google Drive, OneDrive, Nextcloud); S3 storage class and object versions
 - Sync and deploy profiles as YAML files: `profile export`, `sync -f`, `deploy -f`, with a CI example
 - `blamixfiles mcp`: AI assistants can work with saved sites (read-only unless a site allows changes)
+- Two transfers to the same file no longer run at once: pressing Duplicate twice could leave no copy
 - Command line: `cp` (server to server), `cat`, `chmod`, and `--json` on every command that prints a result
 - The app is also in Romanian (*View → Language*; follows the system by default)
 - Fixed: deleting a Windows folder junction for good removes the junction (it failed with an error); cloud-synced folders are no longer mistaken for junctions
