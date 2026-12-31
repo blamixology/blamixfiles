@@ -278,6 +278,39 @@ output; errors stay plain text on standard error, with the same exit codes. Size
 | `keygen` / `copy-id` | `{path, public_path, public_key}` / `{key, site, added}` |
 | `login` / `diagnostics` | `{site, signed_in}` / `{report}` |
 
+## AI assistants (MCP)
+
+`blamixfiles mcp` is a local [MCP](https://modelcontextprotocol.io) server on stdin/stdout, so an assistant
+such as Claude Desktop or Claude Code can work with your saved sites. It needs the installed Python package
+(not the packaged app) and the master password, from `BLAMIXFILES_VAULT_PASSWORD` or the OS keychain.
+
+```json
+{"mcpServers": {"blamixfiles": {"command": "blamixfiles", "args": ["mcp", "--local", "C:/work"]}}}
+```
+
+```
+claude mcp add blamixfiles -- blamixfiles mcp --local C:/work
+```
+
+Tools: `list_sites`, `list_folder`, `search`, `read_file` (text, up to 1 MB); with `--local` also `download`,
+`upload`, `sync_preview` and `sync_apply`. `--site NAME` (repeatable) offers only those sites.
+
+What an assistant may do:
+
+- Saved sites only, never a URL.
+- A site is **read-only** until you tick *AI assistants may change files here* (edit the site).
+  Production sites are always read-only.
+- Per site you can limit it to some server folders, and set the largest file it may move (default 20 MB).
+- Local files only inside the `--local` folders, never the BlamixFiles data folder.
+- There is no delete tool and sync never mirrors. `upload` and `download` keep existing files unless the call
+  says `overwrite`; a sync replaces files that differ.
+- Saved passwords, keys and tokens are blanked out of answers (those of 4 characters or more).
+- Every call is a line in the transfer log.
+
+It can read every file of every site it is offered, including configuration files with other people's
+passwords in them, and what it reads goes to the assistant's provider. Use `--site` and the folder limit to
+keep it to what it needs.
+
 ## Cloud drives (Google Drive, Dropbox, OneDrive)
 
 Add a site, pick the provider and press **Sign in…**: the provider's page opens in your browser, and the

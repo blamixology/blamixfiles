@@ -882,5 +882,12 @@
  "Skip existing": "Sari peste cele existente",
  "PRODUCTION": "PRODUCȚIE",
  "Upload limit in KB/s (0 = unlimited):": "Limită la încărcare în KB/s (0 = nelimitat):",
- "Download limit in KB/s (0 = unlimited):": "Limită la descărcare în KB/s (0 = nelimitat):"
+ "Download limit in KB/s (0 = unlimited):": "Limită la descărcare în KB/s (0 = nelimitat):",
+  "AI assistants may change files here": "Asistenții AI pot modifica fișierele de aici",
+  "For `blamixfiles mcp`. Without the tick an assistant can only list, search, read and download.\nProduction sites can never be changed by an assistant.": "Pentru `blamixfiles mcp`. Fără bifă, un asistent poate doar să listeze, să caute, să citească și să descarce.\nSite-urile de producție nu pot fi modificate niciodată de un asistent.",
+  "all folders": "toate dosarele",
+  "Folders for assistants": "Dosare pentru asistenți",
+  "Server folders an AI assistant may use, one per line.": "Dosarele de pe server pe care le poate folosi un asistent AI, câte unul pe linie.",
+  "Largest file for assistants": "Cel mai mare fișier pentru asistenți",
+  "default (20 MB)": "implicit (20 MB)"
 }

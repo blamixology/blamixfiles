@@ -1398,3 +1398,17 @@ def test_the_app_starts_in_romanian(app, tmp_path, monkeypatch):
         win.close()
     finally:
         i18n.set_language("en", app)
+
+
+def test_assistant_settings_in_the_site_dialog(app):
+    from blamixfiles.ui.dialogs import SiteDialog
+    dlg = SiteDialog(Site(name="web", protocol="sftp", host="h"), [], None)
+    assert not dlg.ai_write.isChecked() and dlg.ai_write.isEnabled()      # read-only until the user says so
+    dlg.ai_write.setChecked(True)
+    dlg.ai_folders.setPlainText("/var/www\n/srv\n")
+    dlg.ai_max.setValue(5)
+    s = dlg._collect()
+    assert (s.assistant_write, s.assistant_folders, s.assistant_max_mb) == (True, "/var/www\n/srv", 5)
+    dlg.production.setChecked(True)                                        # production: never
+    assert not dlg.ai_write.isEnabled() and not dlg._collect().assistant_write
+    dlg.close()

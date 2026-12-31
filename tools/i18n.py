@@ -28,7 +28,7 @@ NOT_TEXT = {
     "Cascadia Mono", "Consolas", "Menlo", "DejaVu Sans Mono", "/Applications", "{} TB",
     "{} copy{}", "{} copy {}{}", "{} MB/s", "{} KB/s",                                    # names given to files
     'cd {} && exec "$SHELL" -l', 'tell application "Terminal" to do script "{}"',
-    'tell application "Terminal" to activate', "SFTP · FTP · S3 · SMB · Cloud", "BlamixFiles", "FTP", "OK", " KB/s",
+    'tell application "Terminal" to activate', "SFTP · FTP · S3 · SMB · Cloud", "BlamixFiles", "FTP", "OK", " KB/s", " MB",
 }
 
 

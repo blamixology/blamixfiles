@@ -9,6 +9,7 @@
   blamixfiles cp     <site>:/path <other-site>:/folder      (server to server)
   blamixfiles cat    <site>:/path/file
   blamixfiles chmod  644 <site>:/path/file
+  blamixfiles mcp    [--local DIR]           (let AI assistants work with saved sites)
   blamixfiles profiles
   blamixfiles import filezilla|winscp|blamixshell [file]
 
@@ -132,6 +133,14 @@ def connect(site: Site):
                 continue
             raise
     raise UsageError("Could not connect")
+
+
+def cmd_mcp(a) -> int:
+    from . import mcpserver
+    try:
+        return mcpserver.run(a.local, a.site)
+    except mcpserver.Refused as e:
+        raise UsageError(str(e)) from None
 
 
 def cmd_tui(a) -> int:
@@ -957,7 +966,7 @@ def cmd_deploy(a) -> int:
 
 
 # the sub-commands (the packaged app hands these to the command line instead of opening a window)
-COMMANDS = {"cp", "cat", "chmod", "tui", "sites", "ls", "get", "put", "find", "du", "mkdir", "rm", "mv", "keygen", "copy-id", "sync",
+COMMANDS = {"mcp", "cp", "cat", "chmod", "tui", "sites", "ls", "get", "put", "find", "du", "mkdir", "rm", "mv", "keygen", "copy-id", "sync",
             "schedule", "watch", "profiles", "deploy", "import", "log", "diagnostics", "login",
             "share", "versions"}
 
@@ -995,7 +1004,7 @@ def _links_argument(p) -> None:
 
 
 # these have no result that could be JSON: a file's content, a running log, a full-screen program
-NO_JSON = {"cat", "watch", "tui"}
+NO_JSON = {"cat", "watch", "tui", "mcp"}
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1185,6 +1194,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("mode", help="a number like 644 or 0755")
     p.add_argument("target", help="<site>:/path or a URL")
     p.set_defaults(fn=cmd_chmod)
+    p = sub.add_parser("mcp", help="MCP server on stdin/stdout: AI assistants work with saved sites")
+    p.add_argument("--local", action="append", metavar="DIR",
+                   help="a folder on this computer the assistant may copy from and to (repeatable; "
+                        "without it, it only lists, searches and reads)")
+    p.add_argument("--site", action="append", metavar="NAME", help="offer only this site (repeatable)")
+    p.set_defaults(fn=cmd_mcp)
     for name, p in sub.choices.items():
         if name not in NO_JSON and "--json" not in p._option_string_actions:
             p.add_argument("--json", action="store_true", help="print the result as one JSON document")

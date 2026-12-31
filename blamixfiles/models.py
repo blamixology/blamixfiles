@@ -58,6 +58,9 @@ class Site:
     oauth_client_secret: str = ""
     oauth_token: str = ""             # JSON: access + refresh token (kept in the vault)
     notes: str = ""
+    assistant_write: bool = False     # `blamixfiles mcp`: may change files (never on production sites)
+    assistant_folders: str = ""       # ...limited to these server folders, one per line ("" = all)
+    assistant_max_mb: int = 0         # ...and to files up to this size (0 = the default)
     last_connected: float = 0.0
     id: str = field(default_factory=_id)
 

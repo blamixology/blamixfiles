@@ -18,6 +18,7 @@
 - SOCKS5 and HTTP proxy per site, or the system setting (all protocols except SMB)
 - Import from `~/.ssh/config` (ProxyJump as jump hosts) and PuTTY; SSH host names work in quick connect and the CLI
 - Share links (S3, Dropbox, Google Drive, OneDrive, Nextcloud); S3 storage class and object versions
+- `blamixfiles mcp`: AI assistants can work with saved sites (read-only unless a site allows changes)
 - Command line: `cp` (server to server), `cat`, `chmod`, and `--json` on every command that prints a result
 - The app is also in Romanian (*View → Language*; follows the system by default)
 - Fixed: deleting a Windows folder junction for good removes the junction (it failed with an error); cloud-synced folders are no longer mistaken for junctions
