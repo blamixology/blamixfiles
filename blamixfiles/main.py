@@ -159,6 +159,7 @@ def _selftest(app) -> int:
     import httpx  # noqa: F401
     import smbclient  # noqa: F401  (SMB)
     import py7zr  # noqa: F401  (reading 7z archives)
+    import yaml  # noqa: F401  (profile files)
     from PySide6 import QtPdf  # noqa: F401  (the preview's PDF pages: must survive pruning)
     from .core.backends import azure, dropbox, gcs, gdrive, onedrive, smb  # noqa: F401  (imported lazily by the app)
     import boto3                         # the S3 model must survive packaging/pruning

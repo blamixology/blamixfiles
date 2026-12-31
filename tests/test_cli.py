@@ -335,6 +335,7 @@ def test_cli_every_command_prints_json(tmp_path, capsys, monkeypatch):
         assert ok("deploy", str(local), "web:/www/app", "--save", "site") == {"saved": "site"}
         assert ok("deploy", "site")["release"] == "r2"
         assert ok("profiles") == []
+        assert "type: deploy" in ok("profile", "export", "site")["yaml"]
         assert ok("schedule", "--list") == [{"profile": "p", "schedule": "daily 02:00"}]
         assert ok("import", "filezilla", str(zilla))["added"] == 1
         assert ok("login", "drive")["signed_in"]

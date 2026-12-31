@@ -9,6 +9,7 @@
   blamixfiles cp     <site>:/path <other-site>:/folder      (server to server)
   blamixfiles cat    <site>:/path/file
   blamixfiles chmod  644 <site>:/path/file
+  blamixfiles profile export "Deploy web" -o deploy.yaml    (then: sync -f deploy.yaml)
   blamixfiles mcp    [--local DIR]           (let AI assistants work with saved sites)
   blamixfiles profiles
   blamixfiles import filezilla|winscp|blamixshell [file]
@@ -767,12 +768,79 @@ def cmd_profiles(a) -> int:
     return 0
 
 
+def cmd_profile(a) -> int:
+    from .core import profilefile as PF
+    from .core import sync as S
+    from .core.deploy import DeployProfile
+    st = store()
+    saved, saved_deploy = st.find_profile(a.name), st.find_deploy(a.name)
+    if a.deploy:
+        saved = None
+    elif saved is not None and saved_deploy is not None:
+        raise UsageError(f"Both a sync and a deploy are named '{a.name}': add --sync or --deploy")
+    if a.sync:
+        saved_deploy = None
+    if saved is None and saved_deploy is None:
+        raise UsageError(f"No profile named '{a.name}' (see: blamixfiles profiles)")
+    kind = PF.SYNC if saved is not None else PF.DEPLOY
+    prof = S.SyncProfile.from_dict(saved) if kind == PF.SYNC else DeployProfile.from_dict(saved_deploy)
+    site = st.sites.get(prof.site_id)
+    if site is None:
+        raise UsageError(f"The site of '{prof.name}' was deleted")
+    folder = os.path.dirname(os.path.abspath(a.output)) if a.output else None
+    text = PF.dump(kind, prof, site.label, folder)
+    if kind == PF.DEPLOY and (prof.before or prof.after):
+        print("Note: check the before/after commands for passwords before you share the file.", file=sys.stderr)
+    if a.output:
+        with open(a.output, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        _say(a, {"name": prof.name, "type": kind, "file": os.path.abspath(a.output)}, f"Saved {a.output}")
+    else:
+        _say(a, {"name": prof.name, "type": kind, "yaml": text}, text.rstrip("\n"))
+    return 0
+
+
+def _from_file(a, kind: str):
+    """`sync -f` / `deploy -f`: (profile, site) from a file; --site puts another site in its place."""
+    from .core import profilefile as PF
+    if a.source is not None or a.remote is not None:
+        raise UsageError("With -f the folders come from the file: leave them out")
+    try:
+        loaded = PF.load(a.file)
+    except PF.ProfileFileError as e:
+        raise UsageError(str(e)) from None
+    if loaded.kind != kind:
+        raise UsageError(f"{a.file} is a {loaded.kind} profile: use `blamixfiles {loaded.kind} -f`")
+    prof, target = loaded.profile, a.site or loaded.site
+    if "://" in target:
+        try:
+            site, path = Site.from_url(target)
+        except ValueError as e:
+            raise UsageError(str(e)) from None
+        if path.strip("/"):
+            prof.remote_dir = path
+    else:
+        site = named_site(store(), target)
+        if site is None:
+            raise UsageError(f"No saved site named '{target}': save one, or add --site sftp://user@host")
+        site = site.copy()
+    prof.site_id = site.id
+    return prof, site
+
+
 def cmd_sync(a) -> int:
     from .core import sync as S
     from .core.backends.local import LocalBackend
     from .core.syncstate import State
     prof = None
-    if a.remote is None:                       # a saved profile
+    if a.site and not a.file:
+        raise UsageError("--site goes with -f")
+    if a.file:
+        prof, site = _from_file(a, "sync")
+        local_root, remote_root, opt, hooks = prof.local_dir, prof.remote_dir, prof.options, None
+    elif a.source is None:
+        raise UsageError("Give a profile name, a local folder and a remote one, or -f FILE")
+    elif a.remote is None:                     # a saved profile
         prof_d = store().find_profile(a.source)
         if prof_d is None:
             raise UsageError(f"No sync profile named '{a.source}' (see: blamixfiles profiles)")
@@ -903,7 +971,15 @@ def _undo(a, site, local_root: str, remote_root: str) -> int:
 
 def cmd_deploy(a) -> int:
     from .core import deploy as D
-    if a.remote is None:                       # a saved deploy
+    if a.site and not a.file:
+        raise UsageError("--site goes with -f")
+    if a.file:
+        if a.save:
+            raise UsageError("--save doesn't go with -f")
+        prof, site = _from_file(a, "deploy")
+    elif a.source is None:
+        raise UsageError("Give a deploy name, a local folder and a remote one, or -f FILE")
+    elif a.remote is None:                     # a saved deploy
         saved = store().find_deploy(a.source)
         if saved is None:
             raise UsageError(f"No deploy named '{a.source}' (save one with --save, or in the app)")
@@ -966,7 +1042,7 @@ def cmd_deploy(a) -> int:
 
 
 # the sub-commands (the packaged app hands these to the command line instead of opening a window)
-COMMANDS = {"mcp", "cp", "cat", "chmod", "tui", "sites", "ls", "get", "put", "find", "du", "mkdir", "rm", "mv", "keygen", "copy-id", "sync",
+COMMANDS = {"profile", "mcp", "cp", "cat", "chmod", "tui", "sites", "ls", "get", "put", "find", "du", "mkdir", "rm", "mv", "keygen", "copy-id", "sync",
             "schedule", "watch", "profiles", "deploy", "import", "log", "diagnostics", "login",
             "share", "versions"}
 
@@ -991,6 +1067,12 @@ def _rule(parser):
         except ValueError as e:
             raise argparse.ArgumentTypeError(str(e)) from None
     return parse
+
+
+def _file_arguments(p) -> None:
+    p.add_argument("-f", "--file", metavar="FILE", help="run a profile saved as a YAML file")
+    p.add_argument("--site", metavar="SITE", help="with -f: use this saved site or URL (sftp://user@host) "
+                   "instead of the one the file names")
 
 
 def _wait_argument(p) -> None:
@@ -1109,7 +1191,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("dest", help="the new path on the same server (/new/path, or <site>:/new/path)")
     p.set_defaults(fn=cmd_mv)
     p = sub.add_parser("sync", help="compare a local and a remote folder and bring them in line")
-    p.add_argument("source", help="a saved profile name, or a local folder")
+    p.add_argument("source", nargs="?", help="a saved profile name, or a local folder")
     p.add_argument("remote", nargs="?", help="<site>:/path or a URL (when source is a folder)")
     p.add_argument("--direction", choices=["upload", "download", "both"])
     p.add_argument("--mirror", action="store_true", help="also delete what the source side doesn't have")
@@ -1138,9 +1220,10 @@ def build_parser() -> argparse.ArgumentParser:
     _wait_argument(p)
     _links_argument(p)
     p.add_argument("-q", "--quiet", action="store_true")
+    _file_arguments(p)
     p.set_defaults(fn=cmd_sync)
     p = sub.add_parser("deploy", help="release deploy over SSH: upload, switch `current`, keep old releases")
-    p.add_argument("source", help="a saved deploy name, or a local folder")
+    p.add_argument("source", nargs="?", help="a saved deploy name, or a local folder")
     p.add_argument("remote", nargs="?", help="<site>:/path (when source is a folder)")
     p.add_argument("--rollback", action="store_true", help="go back to the previous release")
     p.add_argument("--save", metavar="NAME", help="save these settings as a deploy, without running it")
@@ -1155,6 +1238,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--limit", type=int, default=0, metavar="KB/s")
     _wait_argument(p)
     p.add_argument("-q", "--quiet", action="store_true")
+    _file_arguments(p)
     p.set_defaults(fn=cmd_deploy)
     p = sub.add_parser("watch", help="upload every file that changes in a local folder")
     p.add_argument("local", help="local folder to watch")
@@ -1171,6 +1255,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(fn=cmd_watch)
     p = sub.add_parser("profiles", help="list saved sync profiles")
     p.set_defaults(fn=cmd_profiles)
+    p = sub.add_parser("profile", help="save a sync or deploy profile as a YAML file")
+    p.add_argument("action", choices=["export"])
+    p.add_argument("name", help="the profile's name")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here (default: print it)")
+    which = p.add_mutually_exclusive_group()
+    which.add_argument("--sync", action="store_true", help="the sync profile of that name")
+    which.add_argument("--deploy", action="store_true", help="the deploy of that name")
+    p.set_defaults(fn=cmd_profile)
     p = sub.add_parser("import", help="import sites from another client")
     p.add_argument("source", choices=["filezilla", "winscp", "blamixshell", "ssh", "putty"])
     p.add_argument("file", nargs="?", help='the file to read (default: where that app keeps it); '

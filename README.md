@@ -235,6 +235,8 @@ blamixfiles put  ./dist sftp://deploy@example.com/var/www --if-exists newer
 blamixfiles sync ./dist mysite:/var/www --mirror --dry-run     # preview, then drop --dry-run
 blamixfiles sync "Deploy web" --yes                             # a profile saved in the app
 blamixfiles sync ./dist mysite:/var/www --json                  # plan and result as one JSON document
+blamixfiles profile export "Deploy web" -o deploy.yaml          # no secrets: keep it in the repository
+blamixfiles sync -f deploy.yaml                                 # (--site sftp://… on a machine without the site)
 blamixfiles watch ./site mysite:/var/www --ignore "*.map"       # upload every change, Ctrl+C to stop
 blamixfiles import filezilla
 blamixfiles import winscp                                       # WinSCP.ini or the Windows registry
@@ -252,6 +254,8 @@ blamixfiles chmod 644 web:/var/www/index.html
 Saved sites come from the vault (`BLAMIXFILES_VAULT_PASSWORD`, the OS keychain if you enabled it in the app, or a prompt).
 Exit codes: `0` ok, `1` some transfers failed, `2` connection/login problem, `3` usage error.
 
+Sync and deploy profiles can be saved as YAML files and run in CI: see [docs/ci-deploy.md](docs/ci-deploy.md).
+
 ### `--json`
 
 Every command except `cat`, `watch` and `tui` takes `--json` and then prints one JSON document on standard
@@ -268,6 +272,7 @@ output; errors stay plain text on standard error, with the same exit codes. Size
 | `sync --undo` | `{restored, kept, errors}` |
 | `log` | `[{time, status, direction, site, source, destination, bytes, seconds, error}]` |
 | `profiles` | `[{name, local, site, remote, direction, mirror}]` |
+| `profile export` | `{name, type, yaml}`; with `-o`: `{name, type, file}` |
 | `mkdir` / `rm` / `mv` | `{created}` / `{deleted}` / `{from, to}` |
 | `chmod` | `{path, mode}` |
 | `share` | `{url, expires_seconds}` |
