@@ -801,6 +801,14 @@ class FilePane(QWidget):
         dlg.setAttribute(Qt.WA_DeleteOnClose)
         dlg.show()
 
+    def disk_usage(self, folder: str = "") -> None:
+        from .usage import UsageDialog
+        if not (folder or self.path) or self._read_only():
+            return
+        dlg = UsageDialog(self, folder or self.path, self.window())
+        dlg.setAttribute(Qt.WA_DeleteOnClose)
+        dlg.show()
+
     def calculate_size(self, entry) -> None:
         from .fmt import human_size
         from .tools import calculate_size
@@ -921,6 +929,9 @@ class FilePane(QWidget):
         if len(self.history):
             m.addAction(icon("retry"), "Undo rename (Ctrl+Z)", self.undo_rename)
         m.addAction(icon("search"), "Search here… (Ctrl+Shift+F)", self.search)
+        folder = sel[0].path if len(sel) == 1 and sel[0].is_dir and not sel[0].is_link else self.path
+        if folder:
+            m.addAction(icon("gauge"), "Disk usage…", lambda: self.disk_usage(folder))
         m.addAction(icon("file"), "New file…", self.new_file)
         m.addAction(icon("folder-plus"), "New folder", self.new_folder)
         m.addAction(icon("refresh"), "Refresh", self.refresh)

@@ -25,7 +25,7 @@ def _client():
 
 class SMBBackend(Backend):
     name = "smb"
-    caps = Capabilities(extra={"stream_upload": True}, resume=True, rename=True, chmod=False, set_mtime=True, symlinks=False,
+    caps = Capabilities(free_space=True, extra={"stream_upload": True}, resume=True, rename=True, chmod=False, set_mtime=True, symlinks=False,
                         atomic_replace=True, partial_uploads=True)
 
     def __init__(self, site):
@@ -116,6 +116,13 @@ class SMBBackend(Backend):
         is_dir = statmod.S_ISDIR(st.st_mode)
         return Entry(name=self.basename(p) or p, path=p, is_dir=is_dir, size=0 if is_dir else int(st.st_size),
                      mtime=float(st.st_mtime))
+
+    def free_space(self, path: str) -> tuple[int, int] | None:
+        try:
+            v = self.smb.stat_volume(self.unc(path), **self._kw)
+        except Exception:  # noqa: BLE001 (no share chosen yet, or the server refuses)
+            return None
+        return int(v.caller_available_size), int(v.total_size)
 
     # ---- changes
     def _do(self, fn, *args, **kw):

@@ -16,7 +16,7 @@ from typing import BinaryIO
 import paramiko
 
 from .. import ssh
-from ..vfs import Backend, BackendError, Capabilities, Entry, ProgressFn
+from ..vfs import Backend, BackendError, Capabilities, Entry, ProgressFn, parse_df
 from .ftp import parse_list_line
 
 BLOCK = 64 * 1024
@@ -32,7 +32,7 @@ def _q(path: str) -> str:
 
 class SCPBackend(Backend):
     name = "scp"
-    caps = Capabilities(copy=True, extra={"tar": True, "deploy": True}, resume=False, rename=True, chmod=True, set_mtime=True,
+    caps = Capabilities(free_space=True, copy=True, extra={"tar": True, "deploy": True}, resume=False, rename=True, chmod=True, set_mtime=True,
                         symlinks=True, atomic_replace=True, partial_uploads=True)
 
     def __init__(self, site, interactive=None):
@@ -150,6 +150,10 @@ class SCPBackend(Backend):
         if e is not None:
             e.name, e.path = self.basename(path), path
         return e
+
+    def free_space(self, path: str) -> tuple[int, int] | None:
+        code, out, _err = self.run(f"df -Pk -- {_q(path)}", check=False)
+        return parse_df(out) if code == 0 else None
 
     def mkdir(self, path: str) -> None:
         self.run(f"mkdir -- {_q(path)}")

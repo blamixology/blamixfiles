@@ -1,6 +1,7 @@
 """SFTP over SSH (paramiko), with pipelined I/O for decent throughput."""
 from __future__ import annotations
 
+import shlex
 import errno
 import stat as statmod
 from typing import BinaryIO
@@ -8,7 +9,7 @@ from typing import BinaryIO
 import paramiko
 
 from .. import ssh
-from ..vfs import Backend, BackendError, Capabilities, CopyUnsupported, Entry, ProgressFn
+from ..vfs import Backend, BackendError, Capabilities, CopyUnsupported, Entry, ProgressFn, parse_df
 
 BLOCK = 64 * 1024
 WINDOW = 64 * BLOCK          # requested at once when memory has to stay bounded
@@ -16,7 +17,7 @@ WINDOW = 64 * BLOCK          # requested at once when memory has to stay bounded
 
 class SFTPBackend(Backend):
     name = "sftp"
-    caps = Capabilities(extra={"stream_upload": True, "tar": True, "deploy": True}, copy=True, resume=True, rename=True, chmod=True, set_mtime=True,
+    caps = Capabilities(free_space=True, extra={"stream_upload": True, "tar": True, "deploy": True}, copy=True, resume=True, rename=True, chmod=True, set_mtime=True,
                         symlinks=True, atomic_replace=True, partial_uploads=True)
 
     def __init__(self, site, interactive=None):
@@ -177,6 +178,14 @@ class SFTPBackend(Backend):
         code = chan.recv_exit_status()
         chan.close()
         return code, out, err
+
+    def free_space(self, path: str) -> tuple[int, int] | None:
+        """From `df`, so only where a shell is allowed."""
+        try:
+            code, out, _err = self._exec(f"df -Pk -- {shlex.quote(path)}")
+        except Exception:  # noqa: BLE001
+            return None
+        return parse_df(out) if code == 0 else None
 
     def checksum(self, path, algos=("sha256", "md5")):
         """Runs sha256sum/md5sum on the server (most Linux/BSD hosts). Servers that only

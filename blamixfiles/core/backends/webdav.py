@@ -47,7 +47,7 @@ def _fingerprint(site) -> str:
 
 class WebDAVBackend(Backend):
     name = "webdav"
-    caps = Capabilities(copy=True, copy_overwrites=True, resume=False, rename=True, chmod=False, set_mtime=False,
+    caps = Capabilities(free_space=True, copy=True, copy_overwrites=True, resume=False, rename=True, chmod=False, set_mtime=False,
                         symlinks=False, atomic_replace=True)
 
     def __init__(self, site):
@@ -162,6 +162,19 @@ class WebDAVBackend(Backend):
             name = clean.rsplit("/", 1)[-1]
             out.append(Entry(name=name, path=clean, is_dir=is_dir, size=0 if is_dir else size, mtime=mtime))
         return out
+
+    def free_space(self, path: str) -> tuple[int, int] | None:
+        """RFC 4331 quota properties (Nextcloud and many others)."""
+        body = (b'<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop>'
+                b'<d:quota-available-bytes/><d:quota-used-bytes/></d:prop></d:propfind>')
+        try:
+            r = self._req("PROPFIND", path.rstrip("/") + "/", headers={"Depth": "0"}, content=body)
+            root = ET.fromstring(r.content)
+            free = int(root.find(f".//{DAV}quota-available-bytes").text)
+            used = int(root.find(f".//{DAV}quota-used-bytes").text)
+        except Exception:  # noqa: BLE001 (not supported: no such property)
+            return None
+        return (free, free + used) if free >= 0 else None      # (Nextcloud: negative = no limit)
 
     def list(self, path: str) -> list[Entry]:
         r = self._req("PROPFIND", path.rstrip("/") + "/", headers={"Depth": "1"}, content=PROPFIND_BODY)

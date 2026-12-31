@@ -28,7 +28,7 @@ def _drives() -> list[Entry]:
 class LocalBackend(Backend):
     name = "local"
     is_local = True
-    caps = Capabilities(extra={"stream_upload": True}, copy=True, resume=True, rename=True, chmod=not IS_WIN, set_mtime=True,
+    caps = Capabilities(free_space=True, extra={"stream_upload": True}, copy=True, resume=True, rename=True, chmod=not IS_WIN, set_mtime=True,
                         symlinks=True, atomic_replace=True, partial_uploads=True)
 
     def home(self) -> str:
@@ -97,6 +97,13 @@ class LocalBackend(Backend):
             found = archive.split(path)
             member = archive.find(*found) if found and found[1] else None
             return None if member is None else self._inside(path, member)
+
+    def free_space(self, path: str) -> tuple[int, int] | None:
+        try:
+            u = shutil.disk_usage(path)
+        except OSError:
+            return None
+        return u.free, u.total
 
     def mkdir(self, path: str) -> None:
         os.mkdir(path)

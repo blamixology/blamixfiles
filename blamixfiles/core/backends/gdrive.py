@@ -22,7 +22,7 @@ def _q(name: str) -> str:
 
 class GDriveBackend(CloudBackend):
     name = "gdrive"
-    caps = Capabilities(copy=True, resume=False, rename=True, chmod=False, set_mtime=True, symlinks=False,
+    caps = Capabilities(free_space=True, copy=True, resume=False, rename=True, chmod=False, set_mtime=True, symlinks=False,
                         atomic_replace=False, extra={"share": "never"})
     api_env = "BLAMIXFILES_GDRIVE_API"
     api_default = "https://www.googleapis.com"
@@ -33,6 +33,14 @@ class GDriveBackend(CloudBackend):
 
     def check(self) -> None:
         self.request("GET", "/drive/v3/about", params={"fields": "user(emailAddress)"})
+
+    def free_space(self, path: str) -> tuple[int, int] | None:
+        try:
+            q = self.request("GET", "/drive/v3/about", params={"fields": "storageQuota"}).json()["storageQuota"]
+            limit, used = int(q["limit"]), int(q["usage"])     # (no "limit": unlimited storage)
+        except Exception:  # noqa: BLE001
+            return None
+        return max(0, limit - used), limit
 
     def error(self, r):
         try:

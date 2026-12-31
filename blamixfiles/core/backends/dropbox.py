@@ -13,7 +13,7 @@ SINGLE_LIMIT = 16 * 1024 * 1024
 
 class DropboxBackend(CloudBackend):
     name = "dropbox"
-    caps = Capabilities(extra={"stream_upload": True, "share": "optional"}, copy=True, resume=False, rename=True, chmod=False, set_mtime=False, symlinks=False,
+    caps = Capabilities(free_space=True, extra={"stream_upload": True, "share": "optional"}, copy=True, resume=False, rename=True, chmod=False, set_mtime=False, symlinks=False,
                         atomic_replace=False)
     api_env = "BLAMIXFILES_DROPBOX_API"
     api_default = "https://api.dropboxapi.com"
@@ -48,6 +48,21 @@ class DropboxBackend(CloudBackend):
         path = m.get("path_display") or self.join(parent or "/", m["name"])
         return Entry(name=m["name"], path=path, is_dir=is_dir, size=0 if is_dir else int(m.get("size", 0)),
                      mtime=self.iso(m.get("client_modified") or m.get("server_modified", "")))
+
+    def free_space(self, path: str) -> tuple[int, int] | None:
+        try:                                                # (needs the account_info.read scope)
+            body = self.request("POST", "/2/users/get_space_usage").json()
+            alloc = body["allocation"]
+            used, total = int(body["used"]), int(alloc["allocated"])
+            if alloc[".tag"] == "team":
+                used = int(alloc["used"])
+                mine = int(alloc.get("user_within_team_space_allocated") or 0)
+                if mine:                                    # this member has a limit of their own
+                    total = mine
+                    used = int(alloc.get("user_within_team_space_used_cached", body["used"]))
+        except Exception:  # noqa: BLE001
+            return None
+        return max(0, total - used), total
 
     # ---- listing
     def list(self, path: str) -> list[Entry]:

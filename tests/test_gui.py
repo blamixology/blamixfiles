@@ -988,6 +988,48 @@ def test_compress_look_inside_and_extract_from_the_lists(app, window, tmp_path, 
         assert wait(app, lambda: len(pane.entries) == len(os.listdir(local)))
 
 
+def test_disk_usage_window_shows_and_deletes(app, window, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    from blamixfiles.ui.usage import NODE, UsageDialog
+
+    root = tmp_path / "srv"
+    (root / "logs" / "old").mkdir(parents=True)
+    (root / "logs" / "old" / "y").write_bytes(b"y" * 3000)
+    (root / "logs" / "x").write_bytes(b"x" * 1000)
+    (root / "a").write_bytes(b"a" * 500)
+    monkeypatch.setattr(QMessageBox, "question", lambda *a: QMessageBox.Yes)
+    with SFTPTestServer(root) as srv:
+        site = Site(name="web", protocol="sftp", host="127.0.0.1", port=srv.port, username=USER, password=PASSWORD)
+        window.store.upsert(site)
+        window.open_site(window.store.sites[site.id])
+        tab = window.site_tabs()[0]
+        pane = tab.remote
+        assert wait(app, lambda: pane.path == "/" and len(pane.entries) == 2)
+        dlg = UsageDialog(pane, "/", window)
+
+        def rows(parent):
+            return [(parent.child(i).text(0), parent.child(i).data(0, NODE)) for i in range(parent.childCount())]
+        top = dlg.tree.invisibleRootItem()
+        assert wait(app, lambda: not dlg._busy and top.childCount() == 2)
+        assert [n for n, _ in rows(top)] == ["logs", "a"] and dlg.top.size == 4500
+        assert "not reported" in dlg.room.text()
+        logs = top.child(0)
+        logs.setExpanded(True)
+        assert [n for n, _ in rows(logs)] == ["old", "x"]
+
+        dlg._open(logs.child(1))                                    # show it in the list
+        assert wait(app, lambda: pane.path == "/logs" and pane.selected() and pane.selected()[0].name == "x")
+
+        logs.child(0).setSelected(True)
+        dlg.delete_selected()
+        assert wait(app, lambda: not dlg._busy and not (root / "logs" / "old").exists())
+        logs = top.child(0)
+        assert logs.isExpanded() and [n for n, _ in rows(logs)] == ["x"] and dlg.top.size == 1500
+        dlg.close()
+        assert wait(app, lambda: [e.name for e in pane.entries] == ["x"])
+
+
 def test_markdown_files_show_text_side_by_side_or_preview(app, tmp_path):
     from blamixfiles.core.vfs import Entry
     from blamixfiles.ui.editor import EditorTab, is_markdown

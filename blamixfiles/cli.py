@@ -176,13 +176,16 @@ def cmd_du(a) -> int:
     b = connect(site)
     try:
         u = F.folder_size(b, path or b.home())
+        room = b.free_space(path or b.home())
     finally:
         b.close()
     if a.json:
-        print(json.dumps({"bytes": u.bytes, "files": u.files, "folders": u.folders, "unreadable": u.unreadable}))
+        print(json.dumps({"bytes": u.bytes, "files": u.files, "folders": u.folders, "unreadable": u.unreadable, **({"free": room[0], "total": room[1]} if room else {})}))
     else:
         print(f"{_human(u.bytes)}  ({u.bytes} bytes) in {u.files} file(s), {u.folders} folder(s)"
               + (f"; {u.unreadable} folder(s) couldn't be read" if u.unreadable else ""))
+        if room:
+            print(f"{_human(room[0])} free of {_human(room[1])}")
     return 0
 
 

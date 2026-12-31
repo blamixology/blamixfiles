@@ -17,7 +17,7 @@ PIECE = 32 * 320 * 1024          # 10 MiB, a multiple of 320 KiB
 
 class OneDriveBackend(CloudBackend):
     name = "onedrive"
-    caps = Capabilities(copy=True, resume=False, rename=True, chmod=False, set_mtime=True, symlinks=False,
+    caps = Capabilities(free_space=True, copy=True, resume=False, rename=True, chmod=False, set_mtime=True, symlinks=False,
                         atomic_replace=True, extra={"share": "optional"})
     api_env = "BLAMIXFILES_ONEDRIVE_API"
     api_default = "https://graph.microsoft.com/v1.0"
@@ -47,6 +47,13 @@ class OneDriveBackend(CloudBackend):
         when = (m.get("fileSystemInfo") or {}).get("lastModifiedDateTime") or m.get("lastModifiedDateTime", "")
         return Entry(name=m["name"], path=self.join(parent, m["name"]), is_dir=is_dir,
                      size=0 if is_dir else int(m.get("size", 0)), mtime=self.iso(when))
+
+    def free_space(self, path: str) -> tuple[int, int] | None:
+        try:
+            quota = self.request("GET", "/me/drive", params={"$select": "quota"}).json()["quota"]
+            return int(quota["remaining"]), int(quota["total"])
+        except Exception:  # noqa: BLE001
+            return None
 
     # ---- listing
     def list(self, path: str) -> list[Entry]:

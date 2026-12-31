@@ -68,9 +68,20 @@ class Capabilities:
     partial_uploads: bool = False  # a broken upload leaves half a file, so upload to a part name first
     copy: bool = False             # the server can copy a file itself (copy())
     copy_overwrites: bool = False  # ...and may safely copy straight over an existing file
+    free_space: bool = False       # free_space() may be able to say how much room there is
     # extra["stream_upload"]: upload() only reads the data front to back, so a server-to-server copy
     # can feed it straight from the download. Without it (size or seek needed) a temp file is used.
     extra: dict = field(default_factory=dict)
+
+
+def parse_df(out: str) -> tuple[int, int] | None:
+    """(free, total) bytes from `df -Pk`."""
+    lines = out.strip().splitlines()
+    parts = lines[-1].split() if len(lines) > 1 else []
+    for i, p in enumerate(parts):
+        if p.endswith("%") and i >= 3 and parts[i - 1].isdigit() and parts[i - 3].isdigit():
+            return int(parts[i - 1]) * 1024, int(parts[i - 3]) * 1024
+    return None
 
 
 class Backend:
@@ -124,6 +135,10 @@ class Backend:
         for e in self.list(parent):
             if e.name == name:
                 return e
+        return None
+
+    def free_space(self, path: str) -> tuple[int, int] | None:
+        """(free, total) bytes where `path` is, or None if the server doesn't say."""
         return None
 
     # ---- changes
