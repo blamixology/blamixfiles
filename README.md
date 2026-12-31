@@ -77,7 +77,9 @@ else changed the file meanwhile. On 2FA SSH servers you enter the code once; tra
   fingerprint and must be accepted (self-signed FTPS/WebDAV certificates can be pinned)
 - **SSH keys:** right-click an SSH site → *Set up key login…* makes an Ed25519 key, puts it on the server
   (like `ssh-copy-id`) and switches the site to it
-- **Import** from FileZilla, WinSCP (WinSCP.ini or the registry, saved passwords included) and BlamixShell
+- **Import** from FileZilla, WinSCP (WinSCP.ini or the registry, saved passwords included), BlamixShell, PuTTY
+  saved sessions and `~/.ssh/config` (ProxyJump becomes jump hosts). A host name from your SSH config also
+  works directly in quick connect and the CLI, without importing it
 - **Terminals:** *Open SSH terminal here* opens a shell in the folder you're looking at; *Open in BlamixShell*
   hands the site to [BlamixShell](https://github.com/blamixology/blamixshell) 1.17+ (its saved server is reused)
 - **Proxies:** SOCKS5 or HTTP (CONNECT) per site, with a login kept in the vault, or this computer's proxy
@@ -211,6 +213,9 @@ blamixfiles watch ./site mysite:/var/www --ignore "*.map"       # upload every c
 blamixfiles import filezilla
 blamixfiles import winscp                                       # WinSCP.ini or the Windows registry
 blamixfiles import blamixshell                                  # asks for the BlamixShell master password
+blamixfiles import putty                                        # PuTTY's saved sessions
+blamixfiles import ssh                                          # ~/.ssh/config
+blamixfiles ls web:/var/www                                     # "web" = a Host in ~/.ssh/config
 ```
 
 Saved sites come from the vault (`BLAMIXFILES_VAULT_PASSWORD`, the OS keychain if you enabled it in the app, or a prompt).

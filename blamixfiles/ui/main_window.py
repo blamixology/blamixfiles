@@ -19,6 +19,7 @@ from ..core.errors import friendly
 from ..core.queue_store import QueueStore
 from ..core.vfs import Entry
 from ..models import Site, Store
+from ..quickopen import from_address
 from ..paths import data_dir, transfer_log_path
 from ..settings import Settings
 from ..vault import Vault, WrongPassword
@@ -387,7 +388,7 @@ class MainWindow(QMainWindow):
         self.sidebar_btn.setIcon(icon("sidebar"))
         self.sidebar_btn.clicked.connect(self.toggle_sidebar)
         ql.addWidget(self.sidebar_btn)
-        self.quick = QLineEdit(placeholderText="Quick connect:  sftp://user@host/path   ftp://…   ftps://…   "
+        self.quick = QLineEdit(placeholderText="Quick connect:  site or SSH host name   sftp://user@host/path   ftp://…   ftps://…   "
                                                "(Ctrl+L)")
         self.quick.returnPressed.connect(self.quick_connect)
         ql.addWidget(self.quick, 1)
@@ -544,6 +545,8 @@ class MainWindow(QMainWindow):
         act(f, "Import from FileZilla…", self.import_filezilla, None, "import")
         act(f, "Import from WinSCP…", self.import_winscp, None, "import")
         act(f, "Import from BlamixShell…", self.import_blamixshell, None, "import")
+        act(f, "Import from PuTTY…", self.import_putty, None, "import")
+        act(f, "Import from SSH config…", self.import_ssh_config, None, "import")
         f.addSeparator()
         if keychain.available():
             self.keychain_act = act(f, f"Unlock with {keychain.backend_name()}", self.toggle_keychain)
@@ -707,6 +710,8 @@ class MainWindow(QMainWindow):
                    ("Import from FileZilla", self.import_filezilla, "import"),
                    ("Import from WinSCP", self.import_winscp, "import"),
                    ("Import from BlamixShell", self.import_blamixshell, "import"),
+                   ("Import from PuTTY", self.import_putty, "import"),
+                   ("Import from SSH config", self.import_ssh_config, "import"),
                    ("Watch local folder & upload changes (current tab)", self.toggle_watch, "eye"),
                    ("Transfer log", self.show_transfer_log, "download"),
                    ("Show/hide server list", self.toggle_sidebar, "sidebar"),
@@ -1122,6 +1127,32 @@ class MainWindow(QMainWindow):
                 msg += f"\n… and {len(notes) - 12} more"
         QMessageBox.information(self, f"Imported from {app}", msg)
 
+    def import_putty(self) -> None:
+        from .. import importers as I
+        src = I.putty_default_source() or QFileDialog.getExistingDirectory(self, "PuTTY sessions folder")
+        if not src:
+            return
+        try:
+            sites, notes = I.import_putty(src)
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "Import from PuTTY", str(e))
+            return
+        self._imported("PuTTY", "the Windows registry" if src == "registry" else src, sites, notes)
+
+    def import_ssh_config(self) -> None:
+        from .. import importers as I
+        default = I.ssh_config_path()
+        path = str(default) if default.is_file() else \
+            QFileDialog.getOpenFileName(self, "SSH config file", str(default.parent))[0]
+        if not path:
+            return
+        try:
+            sites, notes = I.import_ssh_config(path)
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "Import from SSH config", str(e))
+            return
+        self._imported("SSH config", path, sites, notes)
+
     def import_winscp(self) -> None:
         from .. import importers as I
         src = I.winscp_default_source()
@@ -1195,11 +1226,10 @@ class MainWindow(QMainWindow):
         if not text:
             return
         try:
-            site, path = Site.from_url(text)
+            site, path = from_address(self.store, text)
         except ValueError as e:
             self.show_message(str(e), True)
             return
-        site.name = site.host
         self.open_site(site, path)
 
     def open_editor(self, session: Session, entry: Entry) -> None:

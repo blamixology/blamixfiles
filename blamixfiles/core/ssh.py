@@ -286,8 +286,16 @@ def set_site_resolver(fn: Callable[[str], object | None]) -> None:
     _resolve_site = fn
 
 
+_unsaved: dict[str, object] = {}
+
+
+def add_unsaved_sites(sites) -> None:
+    """Jump hosts that exist only for this run (from ~/.ssh/config)."""
+    _unsaved.update({s.id: s for s in sites})
+
+
 def resolve_site(site_id: str):
-    return _resolve_site(site_id) if site_id else None
+    return (_resolve_site(site_id) or _unsaved.get(site_id)) if site_id else None
 
 
 def open_client(site, interactive: InteractiveHandler | None = None,
@@ -301,7 +309,7 @@ def open_client(site, interactive: InteractiveHandler | None = None,
     jump_client = None
     jump_id = getattr(site, "jump_id", "")
     if jump_id:
-        jump = _resolve_site(jump_id)
+        jump = resolve_site(jump_id)
         if jump is None:
             raise AuthConfigError("The jump host configured for this site no longer exists")
         if getattr(site, "proxy", "") and not jump.proxy:       # the first hop is what goes out

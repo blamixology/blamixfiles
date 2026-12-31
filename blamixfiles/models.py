@@ -232,18 +232,31 @@ class Store:
         return sorted(out, key=str.lower)
 
     def import_sites(self, sites: list[Site]) -> int:
-        """Add sites that aren't here yet (same protocol, host, port and user = same site).
-        Jump-host links between imported sites are kept, also when the jump host
+        """Add sites that aren't here yet (same protocol, host, port, user and jump hosts = same
+        site: one private address behind two bastions is two servers). Jump-host links between imported sites are kept, also when the jump host
         already existed (it then points at the existing copy)."""
-        existing = {(s.protocol, s.host.lower(), s.effective_port, s.username): s.id for s in self.sites.values()}
+        def address(s: Site) -> tuple:
+            return s.protocol, s.host.lower(), s.effective_port, s.username
+
+        def route(s: Site, among: dict) -> tuple:
+            hops: list[tuple] = []
+            while s.jump_id in among and len(hops) < 8:
+                s = among[s.jump_id]
+                hops.append(address(s))
+            return tuple(hops)
+
+        incoming = {s.id: s for s in sites}
+        existing = {(address(s), route(s, self.sites)): s.id for s in self.sites.values()}
+        before = {address(s): s.id for s in self.sites.values()}     # for sources that name no jump host
         same: dict[str, str] = {}             # imported id -> id of the site that's kept
         added_sites: list[Site] = []
         for s in sites:
-            key = (s.protocol, s.host.lower(), s.effective_port, s.username)
             if not s.host:
                 continue
-            if key in existing:
-                same[s.id] = existing[key]
+            key = (address(s), route(s, incoming))
+            found = existing.get(key) or (None if s.jump_id else before.get(address(s)))
+            if found:
+                same[s.id] = found
                 continue
             if s.id in self.sites:            # an id clash with an unrelated site: new id
                 old = s.id

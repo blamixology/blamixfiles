@@ -16,6 +16,7 @@
 - Sync can keep what it replaces or deletes in `.blamixfiles-backup` (`--backup`), and undo the last runs (*Sync → Undo last sync*, `sync --undo`)
 - Release deploy for SSH sites: releases folder, shared folders, atomic `current` switch, commands before and after, rollback (*Sync → Release deploy*, `blamixfiles deploy`)
 - SOCKS5 and HTTP proxy per site, or the system setting (all protocols except SMB)
+- Import from `~/.ssh/config` (ProxyJump as jump hosts) and PuTTY; SSH host names work in quick connect and the CLI
 
 ## 1.2.0 - 2026-10-09
 

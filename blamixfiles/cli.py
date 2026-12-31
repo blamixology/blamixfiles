@@ -33,6 +33,7 @@ from .core.backends import open_backend
 from .core.backends.ftp import UntrustedCertificate
 from .core.errors import friendly
 from .models import Site, Store
+from .quickopen import named_site
 from .paths import transfer_log_path, vault_path
 from .vault import Vault, WrongPassword
 
@@ -86,10 +87,10 @@ def resolve(target: str) -> tuple[Site, str]:
         raise UsageError(f"'{target}' looks like a local path; remote targets are <site>:/path")
     if not sep:
         raise UsageError(f"'{target}': use <site>:/path or a URL like sftp://user@host/path")
-    site = store().find(name)
+    site = named_site(store(), name)
     if site is None:
-        raise UsageError(f"No saved site named '{name}' (see: blamixfiles sites)")
-    return site.copy(), path
+        raise UsageError(f"No saved site or SSH config host named '{name}' (see: blamixfiles sites)")
+    return site, path
 
 
 def _yes(question: str) -> bool:
@@ -263,7 +264,7 @@ def cmd_login(a) -> int:
     try:
         cid, secret = oauth.client_for(site)
         print("Opening the sign-in page in your browser … (finish there; waiting up to 5 minutes)", file=sys.stderr)
-        token = oauth.authorize(site.protocol, cid, secret,
+        token = oauth.authorize(site.protocol, cid, secret, proxy_url=oauth.token_proxy(site),
                                 open_browser=lambda url: (print(url, file=sys.stderr), __import__("webbrowser").open(url)))
     except oauth.OAuthError as e:
         raise UsageError(str(e)) from None
@@ -548,6 +549,17 @@ def cmd_import(a) -> int:
             raise UsageError(f"Not found: {path}")
         try:
             sites, notes = I.import_winscp(path)
+        except I.ImportError_ as e:
+            raise UsageError(str(e)) from None
+        path = "the Windows registry" if path == "registry" else path
+    elif a.source in ("ssh", "putty"):
+        default, read = ((str(I.ssh_config_path()), I.import_ssh_config) if a.source == "ssh"
+                         else (I.putty_default_source(), I.import_putty))
+        path = a.file or default
+        if not path or (path != "registry" and not os.path.exists(path)):
+            raise UsageError(f"Not found: {path or 'PuTTY sessions'}")
+        try:
+            sites, notes = read(path)
         except I.ImportError_ as e:
             raise UsageError(str(e)) from None
         path = "the Windows registry" if path == "registry" else path
@@ -967,9 +979,9 @@ def main(argv: list[str] | None = None) -> None:
     p = sub.add_parser("profiles", help="list saved sync profiles")
     p.set_defaults(fn=cmd_profiles)
     p = sub.add_parser("import", help="import sites from another client")
-    p.add_argument("source", choices=["filezilla", "winscp", "blamixshell"])
+    p.add_argument("source", choices=["filezilla", "winscp", "blamixshell", "ssh", "putty"])
     p.add_argument("file", nargs="?", help='the file to read (default: where that app keeps it); '
-                   'for winscp also "registry"')
+                   'for winscp and putty also "registry"')
     p.set_defaults(fn=cmd_import)
     a = ap.parse_args(argv)
     try:
