@@ -32,7 +32,7 @@ Download from the [latest release](https://github.com/blamixology/blamixfiles/re
 | Windows (portable) | `BlamixFiles-windows-x64.zip`: unzip anywhere, run `BlamixFiles.exe`; your data stays in `data\` next to it |
 | macOS (Apple Silicon / Intel) | `BlamixFiles-macos-arm64.zip` / `BlamixFiles-macos-x64.zip` |
 | Linux | `BlamixFiles-linux-x64.tar.gz` |
-| Command line / terminal UI only | `pip install blamixfiles` (add `[tui]` for the terminal UI, `[gui]` for the app) |
+| Command line / terminal UI only | `pip install git+https://github.com/blamixology/blamixfiles` (needs git; for the terminal UI `pip install "blamixfiles[tui] @ git+https://github.com/blamixology/blamixfiles"`, `[gui]` for the app) |
 
 The apps aren't code-signed yet: on Windows, SmartScreen → *More info → Run anyway*; on macOS, right-click →
 *Open* the first time.
@@ -334,7 +334,7 @@ be downloaded as files (export them in Drive).
 
 ![The terminal UI: sites, then this computer and the server side by side](docs/screenshots/tui.svg)
 
-For servers with no desktop (works over SSH): `pip install "blamixfiles[tui]"`, then
+For servers with no desktop (works over SSH): `pip install "blamixfiles[tui] @ git+https://github.com/blamixology/blamixfiles"`, then
 
 ```
 blamixfiles tui

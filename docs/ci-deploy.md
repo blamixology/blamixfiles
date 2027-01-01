@@ -59,7 +59,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with: { python-version: "3.12" }
-      - run: pip install blamixfiles
+      - run: pip install git+https://github.com/blamixology/blamixfiles@v1.3.0
       # build your site here
       - name: Put the key and the host key in place
         env:
