@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.3.0 - 2027-01-01
+
 - Delete shows live progress (items removed, the current one, a Stop button), drops items from the list as they go, and shows a dialog when something can't be deleted; FTP also removes hidden files the server doesn't list.
 - Transfers are written to a `.blamixfiles-part` file and renamed when complete; resume starts over when the source changed; half files are no longer synced.
 - Mirror sync deletes only after all transfers succeeded (nothing is deleted if one failed or was cancelled); a case-only rename no longer risks deleting the new file.
@@ -31,6 +33,40 @@
 - Fix: renaming onto a name that already exists replaced that file without asking; the app and terminal UI now refuse
 - Delete on this computer goes to the Recycle Bin / Trash (Shift+Delete is permanent); Ctrl+Z undoes renames, moves and bulk renames, on either side and in the terminal UI
 - Azure Blob Storage (account key or SAS token; access tiers, share links, versions) and Google Cloud Storage (HMAC keys)
+
+- Don't run two transfers to the same target at once (f914d23)
+- Fix the flaky Azure resumed-upload test (3e6f08c)
+- Profiles as files: profile export, sync -f, deploy -f (A3) (09197d2)
+- MCP server: AI assistants work with saved sites (A2) (367174a)
+- Command line: cp, cat, chmod and --json everywhere (A1) (d9c5f25)
+- Romanian translation and a language setting (U6) (dca134f)
+- Delete a junction itself, and don't take cloud folders for junctions (9d7c13e)
+- Disk usage view and free space (U5) (ef1ad06)
+- Compress, extract and look inside archives (U4) (d2bb1eb)
+- Notifications, taskbar progress and a tray menu (U3) (1ba0cf9)
+- Quick preview panel (U2) (9f6a1e4)
+- Don't let a rename replace an existing file (fc2072d)
+- Trash for local deletes, and undo for renames (U1) (f12d934)
+- Azure Blob Storage and Google Cloud Storage (C4) (265c8a6)
+- Share links, S3 storage class and object versions (5ffb128)
+- Import from ~/.ssh/config and PuTTY; SSH host names work directly (5a3d874)
+- SOCKS5 and HTTP proxy per site (3609555)
+- Release deploy with rollback (13a901f)
+- Sync backups and undo (5e771f2)
+- Sync filters: .gitignore, size and age limits (396099d)
+- Two-way sync that remembers the last run (5dd89ad)
+- Test: remove the looping folder link afterwards (95d1229)
+- Small files over SSH: send new folders as one tar stream (76641f2)
+- Server-to-server copy: stream through memory, limit and verify (b3cd74b)
+- Server-side copy within one server; Duplicate (f62da58)
+- Symbolic links: follow, skip or recreate; stop on looping folder links (0b84633)
+- Transfer queue: much faster with many small files; keep SFTP symlinks (8398c9a)
+- Transfer queue: wait for an unreachable server instead of failing (feb91de)
+- Sync: delete only after every transfer succeeded (5c38388)
+- Transfers go to a part file and are renamed when complete (a92384c)
+- Roadmap 2: transfer safety, speed, sync/deploy and automation plan (041c71d)
+- Delete: live progress with a Stop button, failures shown in a dialog; FTP removes hidden files (1672fa0)
+- File lists: New file (right-click and toolbar), opens it in the editor (d142c32)
 
 ## 1.2.0 - 2026-10-09
 
